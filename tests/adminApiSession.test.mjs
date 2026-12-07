@@ -48,6 +48,30 @@ test("preview credentials never reach the real API", async () => {
   }
 });
 
+test("admin sign-in keeps the verified email challenge bound to its server identifiers", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), body: JSON.parse(init.body) });
+    if (String(url).endsWith("/login")) return jsonResponse({
+      error: "login_email_mfa_required", login_challenge_id: "challenge-1",
+      login_challenge_tenant_id: "tenant-1", masked_login_email: "a***@example.test",
+      login_challenge_resend_available_at: "2030-01-01T00:00:00Z",
+    }, 403);
+    return jsonResponse({ access_token: "access", session_id: "session", email_verified: true, onboarding_completed: true });
+  };
+  try {
+    const api = await loadAdminApi();
+    let challenge;
+    try { await api.signInAdmin(" ADMIN@EXAMPLE.TEST ", "password", "123456"); }
+    catch (error) { challenge = error; }
+    assert(challenge instanceof api.AdminEmailChallenge);
+    await api.verifyAdminEmailChallenge(challenge, "654321");
+    assert.deepEqual(requests[1].body, { challenge_id: "challenge-1", tenant_id: "tenant-1", code: "654321" });
+    assert.equal(requests[0].body.email, "admin@example.test");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("API service failures do not trigger token refresh or retry mutations", async () => {
   const originalFetch = globalThis.fetch;
   const requests = [];
@@ -257,4 +281,72 @@ test("document downloads and logout use the refreshed token and session id", asy
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("service errors never expose upstream provider details", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => jsonResponse({ detail: "private provider diagnostics" }, 502);
+  try {
+    const api = await loadAdminApi();
+    await assert.rejects(api.adminRequest("/api/v1/admin/overview", "valid"), error => error.status === 502 && !error.message.includes("private"));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("external paths cannot receive administrator credentials", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return jsonResponse({}); };
+  try {
+    const api = await loadAdminApi();
+    await assert.rejects(api.adminRequest("https://other.example/steal", "valid"));
+    await assert.rejects(api.adminRequest("//other.example/steal", "valid"));
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("stalled API requests abort and report a connection failure", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay) => originalTimeout(callback, delay === 20_000 ? 1 : delay);
+  globalThis.fetch = async (_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+  try {
+    const api = await loadAdminApi();
+    await assert.rejects(api.adminRequest("/api/v1/admin/overview", "valid"), { status: 0 });
+  } finally { globalThis.fetch = originalFetch; globalThis.setTimeout = originalTimeout; }
+});
+
+test("administrator sign-in normalizes email and retains password and authenticator input", async () => {
+  const originalFetch = globalThis.fetch;
+  let sent;
+  globalThis.fetch = async (url, options) => {
+    sent = { url, options, body: JSON.parse(options.body) };
+    return jsonResponse({ access_token: "signed-in", session_id: "session", email_verified: true, onboarding_completed: true });
+  };
+  try {
+    const api = await loadAdminApi();
+    await api.signInAdmin(" Admin@Example.test ", "unchanged password", "123456");
+    assert.equal(sent.url, "/api/v1/auth/login");
+    assert.equal(sent.options.credentials, "include");
+    assert.deepEqual(sent.body, { email: "admin@example.test", password: "unchanged password", mfa_code: "123456", next: "/" });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("incomplete login challenges cannot become administrator sessions", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => jsonResponse({ status: "mfa_challenge_required", challenge_id: "challenge" }, 202);
+  try {
+    const api = await loadAdminApi();
+    await assert.rejects(api.signInAdmin("admin@example.test", "password", "123456"), { status: 403 });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("unverified or incomplete accounts are rejected after sign-in", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const flags of [{ email_verified: false, onboarding_completed: true }, { email_verified: true, onboarding_completed: false }]) {
+      globalThis.fetch = async () => jsonResponse({ access_token: "token", session_id: "session", ...flags });
+      const api = await loadAdminApi();
+      await assert.rejects(api.signInAdmin("admin@example.test", "password", "123456"), { status: 403 });
+    }
+  } finally { globalThis.fetch = originalFetch; }
 });

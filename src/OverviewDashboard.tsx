@@ -111,6 +111,9 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
   if (points.length < 2) {
     return <p className="overview-empty">A transaction trend is not available for this overview.</p>;
   }
+  if (points.every(point => point.successful === 0 && point.failed === 0 && point.pending === 0)) {
+    return <div className="overview-chart-empty"><Activity size={28} aria-hidden="true" /><h3>No transaction activity yet</h3><p>Daily reconciliation and failure trends will appear here when records arrive.</p></div>;
+  }
 
   const width = 720;
   const height = 176;
@@ -322,7 +325,7 @@ export default function OverviewDashboard({
       tone: "orange",
       icon: CircleAlert,
       sparkline: failedTrend,
-      page: "exceptions" as const,
+      page: "transactions-failed" as const,
     },
     {
       label: "Transaction value",
@@ -375,6 +378,15 @@ export default function OverviewDashboard({
           </button>
         </div>
       </header>
+
+      <section className="overview-priorities" aria-label="Operational review queues">
+        <div className="overview-priorities__intro"><ShieldCheck size={22} aria-hidden="true" /><div><h2>Your review queues</h2><p>Open the work that needs an operator.</p></div></div>
+        {([
+          { label: "Applications pending", count: data.organizations.pending_onboarding, page: "onboarding" },
+          { label: "Open exceptions", count: data.exceptions.open, page: "exceptions" },
+          { label: "Failed imports", count: data.ingestion.failed_jobs, page: "ingestion" },
+        ] as const).map(queue => <button type="button" key={queue.page} onClick={() => onNavigate(queue.page)}><span>{queue.label}</span><strong>{formatCount(queue.count)}</strong><ArrowUpRight size={17} aria-hidden="true" /></button>)}
+      </section>
 
       <section className="overview-kpis" aria-label="Platform summary">
         {kpis.map((kpi) => (

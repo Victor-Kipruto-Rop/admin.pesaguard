@@ -17,6 +17,12 @@ export class AdminApiError extends Error {
   }
 }
 
+export class AdminEmailChallenge extends AdminApiError {
+  constructor(readonly challengeId: string, readonly tenantId: string, readonly maskedEmail: string, readonly resendAvailableAt: string) {
+    super("Enter the six-digit code sent to your email.", 403);
+  }
+}
+
 function rejectDevelopmentPreviewToken(accessToken: string): void {
   if (import.meta.env.DEV && accessToken === DEVELOPMENT_PREVIEW_ACCESS_TOKEN) {
     throw new AdminApiError(
@@ -35,10 +41,30 @@ let refreshInFlight: Promise<RestoredAdminSession> | null = null;
 let activeSession: RestoredAdminSession | null = null;
 
 function apiUrl(path: string): string {
+  if (!path.startsWith("/api/v1/") || path.includes("\\")) {
+    throw new AdminApiError("Invalid API request path.", 400);
+  }
   return `${API_BASE_URL}${path}`;
 }
 
+async function fetchWithDeadline(url: string, options: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener("abort", abort, { once: true });
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+  }
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
+  if (response.status >= 500) {
+    throw new AdminApiError("The PesaGuard API is temporarily unavailable. Try again.", response.status);
+  }
   const payload: unknown = await response.json().catch(() => null);
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new AdminApiError("The API returned an invalid response.", response.status);
@@ -79,10 +105,120 @@ export function restoreAdminSession(): Promise<RestoredAdminSession> {
   return refreshInFlight;
 }
 
+export async function signInAdmin(email: string, password: string, mfaCode: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetchWithDeadline(apiUrl("/api/v1/auth/login"), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password, mfa_code: mfaCode.trim(), next: "/" }),
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch {
+    throw new AdminApiError("The PesaGuard API is currently unreachable.", 0);
+  }
+  const payload = await readJson(response);
+  if (!response.ok) {
+    if (payload.error === "login_email_mfa_required"
+      && typeof payload.login_challenge_id === "string"
+      && typeof payload.login_challenge_tenant_id === "string"
+      && typeof payload.login_challenge_resend_available_at === "string") {
+      throw new AdminEmailChallenge(payload.login_challenge_id, payload.login_challenge_tenant_id,
+        typeof payload.masked_login_email === "string" ? payload.masked_login_email : "your email",
+        payload.login_challenge_resend_available_at);
+    }
+    throw new AdminApiError(payload.error === "email_verification_required"
+      ? "Verify your email in the PesaGuard account portal, then return here."
+      : payload.error === "mfa_enrollment_required"
+      ? "Set up your authenticator in the PesaGuard account portal, then return here."
+      : response.status === 401
+      ? "Check your email, password and authenticator code."
+      : response.status === 429 ? "Too many sign-in attempts. Wait before trying again."
+      : "Sign-in could not be completed. Check your account access and try again.", response.status);
+  }
+  if (response.status === 202 || !payload.access_token || !payload.session_id) {
+    throw new AdminApiError("Complete account verification in the tenant app, then check your administrator session here.", 403);
+  }
+  if (typeof payload.access_token !== "string" || typeof payload.session_id !== "string"
+    || payload.email_verified !== true || payload.onboarding_completed !== true) {
+    throw new AdminApiError("A verified account with completed onboarding is required.", 403);
+  }
+  activeSession = { accessToken: payload.access_token, sessionId: payload.session_id };
+}
+
+export async function verifyAdminEmailChallenge(challenge: AdminEmailChallenge, code: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetchWithDeadline(apiUrl("/api/v1/auth/login/email-otp/verify"), {
+      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challenge.challengeId, tenant_id: challenge.tenantId, code }),
+      credentials: "include", cache: "no-store",
+    });
+  } catch { throw new AdminApiError("The PesaGuard API is currently unreachable.", 0); }
+  const payload = await readJson(response);
+  if (!response.ok) throw new AdminApiError(response.status === 429 ? "Too many code attempts. Wait before retrying." : "The code is invalid or expired.", response.status);
+  if (typeof payload.access_token !== "string" || typeof payload.session_id !== "string"
+    || payload.email_verified !== true || payload.onboarding_completed !== true) {
+    throw new AdminApiError("A verified account with completed onboarding is required.", 403);
+  }
+  activeSession = { accessToken: payload.access_token, sessionId: payload.session_id };
+}
+
+export async function resendAdminEmailChallenge(challenge: AdminEmailChallenge): Promise<AdminEmailChallenge> {
+  let response: Response;
+  try {
+    response = await fetchWithDeadline(apiUrl("/api/v1/auth/login/email-otp/resend"), {
+      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challenge.challengeId, tenant_id: challenge.tenantId }),
+      credentials: "include", cache: "no-store",
+    });
+  } catch { throw new AdminApiError("The PesaGuard API is currently unreachable.", 0); }
+  const payload = await readJson(response);
+  if (payload.error === "login_email_mfa_required"
+    && typeof payload.login_challenge_resend_available_at === "string") {
+    return new AdminEmailChallenge(challenge.challengeId, challenge.tenantId, challenge.maskedEmail,
+      payload.login_challenge_resend_available_at);
+  }
+  throw new AdminApiError(response.status === 429 ? "Too many requests. Wait before retrying." : "The code could not be resent.", response.status);
+}
+
+async function publicAuthPost(path: "/api/auth/forgot-password" | "/api/auth/reset-password", body: Record<string, string>): Promise<Record<string, unknown>> {
+  let response: Response;
+  try {
+    response = await fetchWithDeadline(`${API_BASE_URL}${path}`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch {
+    throw new AdminApiError("The PesaGuard API is currently unreachable.", 0);
+  }
+  const payload = await readJson(response);
+  if (!response.ok) throw new AdminApiError(
+    response.status === 429 ? "Too many requests. Wait before trying again."
+      : response.status === 400 ? "The link or request is invalid or expired."
+      : "The request could not be completed. Try again.", response.status,
+  );
+  return payload;
+}
+
+export async function requestAdminPasswordReset(email: string): Promise<void> {
+  const result = await publicAuthPost("/api/auth/forgot-password", { email: email.trim().toLowerCase() });
+  if (result.status !== "accepted") throw new AdminApiError("The API did not confirm the request.", 502);
+}
+
+export async function completeAdminPasswordReset(token: string, password: string): Promise<void> {
+  const result = await publicAuthPost("/api/auth/reset-password", { token: token.trim(), new_password: password });
+  if (result.status !== "success") throw new AdminApiError("The API did not confirm the password change.", 502);
+}
+
 async function requestAdminSessionRefresh(): Promise<RestoredAdminSession> {
   let response: Response;
   try {
-    response = await fetch(apiUrl("/api/v1/auth/refresh"), {
+    response = await fetchWithDeadline(apiUrl("/api/v1/auth/refresh"), {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: "{}",
@@ -183,7 +319,7 @@ async function authenticatedFetch(
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
     headers.set("Authorization", `Bearer ${token}`);
     try {
-      return await fetch(apiUrl(path), {
+      return await fetchWithDeadline(apiUrl(path), {
         ...requestOptions,
         headers,
         credentials: "include",

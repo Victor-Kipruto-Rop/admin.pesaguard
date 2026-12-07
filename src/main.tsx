@@ -5,6 +5,7 @@ import { ToastProvider } from "./ToastNotifications";
 import "@fontsource-variable/inter/wght.css";
 import "./styles.css";
 import "./design-system.css";
+import "./workspace-theme.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

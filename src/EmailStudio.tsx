@@ -69,7 +69,7 @@ function parseCatalog(value: unknown): EmailStudioCatalog {
     || typeof value.version !== "string"
     || typeof value.recipient_verified !== "boolean"
     || !Array.isArray(value.templates)
-    || value.templates.length !== 92
+    || value.templates.length === 0
   ) {
     throw new AdminApiError("The API returned an invalid email catalog.", 502);
   }
@@ -146,11 +146,12 @@ function TemplateAvailability({ template }: { template: EmailStudioTemplate }) {
 }
 
 interface EmailStudioProps {
+  refreshKey: number;
   token: string;
   isDevelopmentPreview: boolean;
 }
 
-export function EmailStudio({ token, isDevelopmentPreview }: EmailStudioProps) {
+export function EmailStudio({ token, isDevelopmentPreview, refreshKey }: EmailStudioProps) {
   const [catalog, setCatalog] = useState<EmailStudioCatalog | null>(null);
   const [catalogState, setCatalogState] = useState<RequestState>(
     isDevelopmentPreview ? "error" : "loading",
@@ -191,7 +192,7 @@ export function EmailStudio({ token, isDevelopmentPreview }: EmailStudioProps) {
         setCatalogError(messageFor(error));
       });
     return () => controller.abort();
-  }, [isDevelopmentPreview, token]);
+  }, [isDevelopmentPreview, token, refreshKey]);
 
   const categories = useMemo(
     () => [...new Set(catalog?.templates.map((template) => template.category) ?? [])],
@@ -244,7 +245,7 @@ export function EmailStudio({ token, isDevelopmentPreview }: EmailStudioProps) {
       setPreviewError(messageFor(error));
     });
     return () => controller.abort();
-  }, [selectedTemplate?.can_preview, selectedTemplate?.key, token]);
+  }, [selectedTemplate?.can_preview, selectedTemplate?.key, token, refreshKey]);
 
   useEffect(() => {
     setSendMessage("");

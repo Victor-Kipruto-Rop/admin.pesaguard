@@ -45,3 +45,13 @@ test("M-Pesa inventory rejects malformed credential flags and service states", a
   assert.throws(() => parseMpesaPage({ ...page, items: [{ ...item, services: [{ code: "C2B", enabled: "false" }] }] }));
   assert.throws(() => parseMpesaPage({ ...page, items: [{ ...item, connection_checked_at: "yesterday" }] }));
 });
+
+test("notification outcomes reject malformed records instead of displaying an empty success", async () => {
+  const { parseOutcomes } = await contract("notificationContract");
+  const row = { notification_id: "n", notification_type: null, recipient: "m***@example.test", tenant_id: "t", created_at: "2026-12-07T12:00:00Z", attempt_count: 2, provider_outcome: "outcome_unknown", provider_status: "pending", provider_message_id: null, reconciliation_status: "unresolved", age_seconds: 300 };
+  assert.deepEqual(parseOutcomes({ items: [row] }), [row]);
+  assert.deepEqual(parseOutcomes({ items: [] }), []);
+  assert.throws(() => parseOutcomes({}));
+  assert.throws(() => parseOutcomes({ items: [{ ...row, attempt_count: -1 }] }));
+  assert.throws(() => parseOutcomes({ items: [{ ...row, recipient: {} }] }));
+});

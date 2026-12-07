@@ -72,6 +72,7 @@ const PerformancePage = lazy(() => import("./PerformancePage"));
 const MpesaManagement = lazy(() => import("./MpesaManagement"));
 import { RolesPage, UserManagement } from "./UserManagement";
 import OrganizationActions from "./OrganizationActions";
+import AdminSignInForm from "./AdminSignInForm";
 import { parseControlCentreIdentity } from "./identityRole";
 import {
   AccessRequestsOverviewPage,
@@ -863,12 +864,19 @@ function SignInScreen({
             : "Continue with your existing PesaGuard identity. The Control Centre only accepts an explicitly provisioned Super Admin."}
         </p>
         {errorMessage && <p className="inline-error" role="alert">{errorMessage}</p>}
+        {(errorMessage.includes("Verify your email") || errorMessage.includes("authenticator")) && (
+          <a className="button button--text" href={import.meta.env.DEV ? "http://127.0.0.1:3200/sign-in" : "https://app.pesaguard.co.ke/sign-in"}>
+            Complete account verification in PesaGuard
+          </a>
+        )}
         {denied ? (
           <button type="button" className="button button--primary button--wide" onClick={onRetry}>
             <RefreshCw size={16} aria-hidden="true" /> Check administrator access
           </button>
         ) : (
           <>
+            <AdminSignInForm onSignedIn={onRetry} />
+            <div className="auth-divider">Or use your connected identity</div>
             <a className="button button--primary button--wide" href={googleSignInUrl()} target="_blank" rel="noreferrer">
               Continue with PesaGuard sign-in
               <ArrowUp size={15} aria-hidden="true" />
@@ -1316,9 +1324,10 @@ function ListWorkspace({
   );
 }
 
-function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview }: {
+function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview, refreshKey }: {
   token: string;
   organizationId: string;
+  refreshKey: number;
   isDevelopmentPreview: boolean;
 }) {
   const [result, setResult] = useState<PageState<Record<string, unknown>>>({ kind: "loading" });
@@ -1345,7 +1354,7 @@ function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview }:
         setResult({ kind: "error", ...friendlyError(error) });
       });
     return () => controller.abort();
-  }, [isDevelopmentPreview, organizationId, retry, token]);
+  }, [isDevelopmentPreview, organizationId, retry, token, refreshKey]);
 
   return (
     <>
@@ -1622,6 +1631,7 @@ export default function App() {
     return navigation.find((section) => section.items.some((item) => item.page === activePage))?.title ?? "Dashboard";
   });
   const [collapsed, setCollapsed] = useState(false);
+  const [showUnavailable, setShowUnavailable] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [overview, setOverview] = useState<PageState<Overview>>({ kind: "loading" });
   const [activity, setActivity] = useState<PageState<PageResult<Record<string, unknown>>>>({ kind: "loading" });
@@ -1815,18 +1825,23 @@ export default function App() {
     };
   }, [closeMobileSidebar, mobileSidebarOpen]);
 
-  if (auth.state !== "signed-in" || !auth.session) {
-    return <SignInScreen state={auth.state === "signed-in" ? "checking" : auth.state} errorMessage={auth.errorMessage} onRetry={() => void auth.restore()} />;
+  if (auth.state !== "signed-in" || !auth.session || window.location.pathname === "/reset-password") {
+    return <SignInScreen state={window.location.pathname === "/reset-password" ? "signed-out" : auth.state === "signed-in" ? "checking" : auth.state} errorMessage={auth.errorMessage} onRetry={() => { if (window.location.pathname === "/reset-password") window.history.replaceState({}, "", "/"); void auth.restore(); }} />;
   }
 
   const session = auth.session;
   const currentPage = page === "organization-detail" ? "organizations" : page;
+  const currentSection = navigation.find(section => section.items.some(item => item.page === currentPage));
+  const currentLabel = currentSection?.items.find(item => item.page === currentPage)?.label ?? "Workspace";
+  const visibleNavigation = showUnavailable ? navigation : navigation
+    .map(section => ({ ...section, items: section.items.filter(item => item.page || item.href) }))
+    .filter(section => section.items.length > 0);
   const listPage = ["organizations", "transactions", "reconciliation", "exceptions", "risk", "ingestion", "activity"].includes(page)
     ? page as ListPageKey
     : null;
 
   const renderWorkspace = () => {
-    if (page === "transactions" || page === "transactions-c2b" || page === "transactions-b2c" || page === "transactions-b2b" || page === "transactions-stk" || page === "transactions-failed" || page === "transactions-reversals") return <TransactionManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} />;
+    if (page === "transactions" || page === "transactions-c2b" || page === "transactions-b2b" || page === "transactions-b2c" || page === "transactions-stk" || page === "transactions-failed" || page === "transactions-reversals") return <TransactionManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} onNavigate={navigate} />;
     if (page === "users" || page === "administrators") return <UserManagement key={page} token={session.accessToken} refreshKey={refresh} currentUserId={session.identity.id} administrators={page === "administrators"} />;
     if (page === "roles") return <RolesPage token={session.accessToken} refreshKey={refresh} />;
     const tenantViews: Record<string, { status: string; title: string }> = {
@@ -1868,6 +1883,7 @@ export default function App() {
     if (page === "email-studio") {
       return (
         <EmailStudio
+          refreshKey={refresh}
           token={session.accessToken}
           isDevelopmentPreview={auth.isDevelopmentPreview}
         />
@@ -1876,6 +1892,7 @@ export default function App() {
     if (page === "email-template-previews") {
       return (
         <EmailTemplatePreviewCenter
+          refreshKey={refresh}
           token={session.accessToken}
           isDevelopmentPreview={auth.isDevelopmentPreview}
           selectedKey={emailTemplateKey}
@@ -1887,6 +1904,7 @@ export default function App() {
     if (page === "notification-outcomes") {
       return (
         <NotificationOutcomes
+          refreshKey={refresh}
           token={session.accessToken}
           isDevelopmentPreview={auth.isDevelopmentPreview}
         />
@@ -1904,6 +1922,7 @@ export default function App() {
     if (page === "organization-detail") {
       return (
         <OrganizationDetailPage
+          refreshKey={refresh}
           token={session.accessToken}
           organizationId={organizationId}
           isDevelopmentPreview={auth.isDevelopmentPreview}
@@ -1931,6 +1950,7 @@ export default function App() {
     if (page === "onboarding-invitations") {
       return (
         <OnboardingInvitationsPage
+          refreshKey={refresh}
           token={session.accessToken}
           onNavigate={navigate}
         />
@@ -1973,6 +1993,7 @@ export default function App() {
 
   return (
     <div className={`admin-shell${collapsed ? " admin-shell--collapsed" : ""}`}>
+      <a className="workspace-skip" href="#main-content">Skip to workspace</a>
       <aside
         ref={mobileSidebar}
         id="admin-sidebar"
@@ -1995,7 +2016,7 @@ export default function App() {
         </div>
         <div className="sidebar-environment"><span className="environment-dot" />{!collapsed && <span>{auth.isDevelopmentPreview ? "Developer preview" : import.meta.env.DEV ? "Local API console" : "API console"}</span>}</div>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {navigation.map((section, index) => {
+          {visibleNavigation.map((section, index) => {
             const sectionId = `sidebar-section-${index}`;
             const expanded = !collapsed && expandedSection === section.title;
             const SectionIcon = section.icon;
@@ -2070,6 +2091,7 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-footer">
+          {!collapsed && <button type="button" className="navigation-availability" aria-pressed={showUnavailable} onClick={() => setShowUnavailable(value => !value)}>{showUnavailable ? "Hide unavailable modules" : "Show unavailable modules"}</button>}
           {!collapsed && (
             <div className="sidebar-identity">
               <span className="avatar">{session.identity.username.slice(0, 1).toUpperCase()}</span>
@@ -2093,6 +2115,7 @@ export default function App() {
         <header className="topbar">
           <div className="topbar__leading">
             <button ref={mobileMenuButton} type="button" className="icon-button mobile-menu-button" aria-label={mobileSidebarOpen ? "Close navigation" : "Open navigation"} aria-controls="admin-sidebar" aria-expanded={mobileSidebarOpen} onClick={() => mobileSidebarOpen ? closeMobileSidebar() : setMobileSidebarOpen(true)}><Menu size={19} aria-hidden="true" /></button>
+            <div className="workspace-breadcrumb"><span>{currentSection?.title ?? "Platform"}</span><ChevronRight size={13} aria-hidden="true" /><strong>{currentLabel}</strong></div>
           </div>
           <div className="topbar__center">
             <HeaderSearch
@@ -2119,7 +2142,7 @@ export default function App() {
             </details>
           </div>
         </header>
-        <main className={`page-content${page === "overview" ? " page-content--overview" : ""}`} id="main-content">
+        <main className={`page-content${page === "overview" ? " page-content--overview" : ""}`} id="main-content" tabIndex={-1}>
           <div className={`page-content__toolbar${page === "overview" ? " page-content__toolbar--hidden" : ""}`}>
             <a className="skip-link" href="#main-content">Skip to content</a>
             <span><span className={`pulse-dot pulse-dot--${statusTone(services.kind === "ready" ? services.data.status : "unknown")}`} /> {clock ? `Health checked ${formatTimestamp(clock)}` : "Health not checked"}</span>

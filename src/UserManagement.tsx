@@ -17,6 +17,8 @@ function failureMessage(error: unknown): string {
 }
 
 export function RolesPage({ token, refreshKey }: { token: string; refreshKey: number }) {
+  const [search, setSearch] = useState("");
+  const [scope, setScope] = useState("all");
   const [roles, setRoles] = useState<ManagedRole[] | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -28,13 +30,17 @@ export function RolesPage({ token, refreshKey }: { token: string; refreshKey: nu
       .catch((error) => { if (!controller.signal.aborted) setError(failureMessage(error)); });
     return () => controller.abort();
   }, [token, retry, refreshKey]);
+  const query = search.trim().toLowerCase();
+  const visibleRoles = roles?.filter(role => (scope === "all" || role.scope === scope)
+    && (!query || role.name.toLowerCase().includes(query) || role.permissions.some(permission => permission.toLowerCase().includes(query))));
   return <div className="operations-workspace">
     <header className="operations-heading"><div><h1>Roles & permissions</h1><p>The permissions enforced by PesaGuard for each canonical role.</p></div>
       <button className="button button--secondary" type="button" onClick={() => setRetry((n) => n + 1)}><RefreshCw size={16} aria-hidden="true" />Refresh</button></header>
+    <div className="role-directory-tools"><label>Find a role or permission<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search access permissions" /></label><label>Access scope<select value={scope} onChange={event => setScope(event.target.value)}><option value="all">All scopes</option><option value="platform">Platform</option><option value="tenant">Tenant</option></select></label>{roles && <span>{visibleRoles?.length} of {roles.length} roles</span>}</div>
     {error ? <section className="state-card" role="alert"><p>{error}</p><button type="button" className="button button--secondary" onClick={() => setRetry((n) => n + 1)}>Try again</button></section>
-      : !roles ? <p role="status">Loading permissions…</p> : <div className="operations-columns">{roles.map((role) => <section className="operations-panel" key={role.name}>
+      : !roles ? <p role="status">Loading permissions…</p> : <div className="operations-columns">{visibleRoles?.length === 0 && <p className="operations-empty">No roles match these filters.</p>}{visibleRoles?.map((role) => <section className={`operations-panel role-card role-card--${role.scope}`} key={role.name}>
         <header><h2><ShieldCheck size={18} aria-hidden="true" /> {formatStatus(role.name)}</h2><span>{role.scope === "platform" ? "Across tenants" : "Within one tenant"}</span></header>
-        <p>{role.permissions.length} permissions</p><ul className="permission-list">{role.permissions.map((permission) => <li key={permission}><code>{permission}</code></li>)}</ul>
+        <p className="role-card__count"><strong>{role.permissions.length}</strong> granted permissions</p><ul className="permission-list">{role.permissions.map((permission) => <li key={permission}><code>{permission}</code></li>)}</ul>
       </section>)}</div>}
     <aside className="operations-note"><h2>Role boundaries</h2><p>Custom roles are disabled. Tenant administrators cannot grant platform authority. Super Admin access requires explicit provisioning and a verified MFA session.</p></aside>
   </div>;
@@ -105,7 +111,7 @@ export function UserManagement({ token, administrators = false, currentUserId, r
         : !data ? <p className="operations-loading" role="status">Loading accounts…</p>
           : <><div className="table-wrap"><table className="data-table"><caption className="visually-hidden">{administrators ? "Administrator" : "User"} accounts</caption><thead><tr>{["Account", "Tenant", "Roles", "Status", "Verification", ""].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
             <tbody>{data.items.length === 0 ? <tr><td colSpan={6} className="table-empty">No accounts match these filters.</td></tr> : data.items.map((user) => <tr key={user.id}>
-              <td><strong>{user.username}</strong><br /><span>{user.email ?? "No email recorded"}</span></td><td>{user.tenant_id}</td><td>{user.roles.map(formatStatus).join(", ")}</td><td><span className="status-badge">{formatStatus(user.status)}</span></td>
+              <td><div className="account-cell"><span className="account-cell__avatar" aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span><div><strong>{user.username}</strong><span>{user.email ?? "No email recorded"}</span></div></div></td><td><code>{user.tenant_id}</code></td><td>{user.roles.map(formatStatus).join(", ")}</td><td><span className={`status-badge status-badge--${user.status === "active" ? "success" : ["suspended", "disabled", "deleted"].includes(user.status) ? "danger" : "warning"}`}>{formatStatus(user.status)}</span></td>
               <td>{user.email_verified ? "Email verified" : "Email pending"}<br />{user.mfa_enabled ? "MFA enabled" : "MFA not enabled"}</td>
               <td><button className="row-link" type="button" disabled={busy} onClick={() => { setSelected(user); setConfirmed(false); setAction(["active", "locked"].includes(user.status) ? "suspend" : "restore"); }}>Manage<span className="visually-hidden"> {user.username}</span></button></td>
             </tr>)}</tbody></table></div>

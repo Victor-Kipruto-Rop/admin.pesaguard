@@ -1723,9 +1723,11 @@ export function AccessRequestsOverviewPage({
 
 export function OnboardingInvitationsPage({
   token,
+  refreshKey,
   onNavigate,
 }: {
   token: string;
+  refreshKey: number;
   onNavigate: (page: AdminPage) => void;
 }) {
   const [status, setStatus] = useState("");
@@ -1760,7 +1762,7 @@ export function OnboardingInvitationsPage({
       if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
     });
     return () => controller.abort();
-  }, [offset, retry, status, token]);
+  }, [offset, retry, status, token, refreshKey]);
 
   const data = result.kind === "ready" ? result.data : null;
   return (

@@ -5,6 +5,21 @@ Normal `npm run dev` uses real API sessions. Sample data is available only with
 
 ## Run locally
 
+The checked local setup uses the API Compose override in
+`../operations.pesaguard/infrastructure/docker/api.local.override.yaml`, an API
+on `http://127.0.0.1:5001`, and this Vite app on `http://127.0.0.1:5180`.
+Run API migrations with `python -m alembic upgrade head` in the local API
+container before opening the admin. The local test administrator is provisioned
+by `../api.pesaguard/scripts/bootstrap_local_admin.py`; its private credentials
+are stored in `../api.pesaguard/.local-secrets/admin.json` (mode 0600). Enter the
+email and password from that file and enroll its TOTP secret in an authenticator
+for the six-digit code. Keep the file private and out of version control.
+
+With both servers running, `npm run test:local` signs in through the real API,
+checks all 39 implemented routes without mocked responses, and verifies logout
+and refresh-token revocation. `npm run test:browser` covers desktop and mobile
+layouts using API fixtures.
+
 1. Configure an isolated development API database and runtime. Start the canonical
    ASGI application, `pesaguard.main:app`, on `127.0.0.1:5001`. The legacy Flask
    dashboard entry point does not expose the FastAPI platform-admin router.
@@ -108,3 +123,43 @@ local integration server or changed to enable local access.
 Production remains outside this local task. Read-only checks on 2026-12-07 found
 admin DNS unresolved, API liveness HTTP 200, admin-origin preflight HTTP 403
 (`cors_origin_denied`), and `/api/v1/admin/session` HTTP 404. No deployment was made.
+
+### Admin workspace redesign and integration verification (2026-12-07)
+
+All implemented workspaces use `src/workspace-theme.css`: forest navigation,
+white working surfaces, consistent table/form hierarchy, responsive layouts,
+visible keyboard focus, and reduced-motion support. Navigation shows available
+workspaces first; “Show unavailable modules” exposes the existing unimplemented
+modules. This does not add backend support for billing, risk rules, blocklists,
+or other previously unavailable modules.
+
+The API client retains credentialed requests and single-flight session refresh,
+adds a 20-second request deadline, restricts request paths to `/api/v1/`, and
+sanitizes upstream service failures. Notification review now requires an actual
+operator reason and evidence reference, validates response payloads, and preserves
+its idempotency key for retries. Loading or failed requests do not display a
+successful empty queue.
+
+Verification in this workspace: production frontend build, frontend unit suites,
+API frontend-route registration test, and 43 focused API authorization/M-Pesa/
+analytics tests passed. Browser management checks use isolated fixtures, including
+notification review and service errors; they do not establish live delivery or
+real-account authentication.
+
+Production blocker rechecked at 2026-12-07 14:22 UTC: an unauthenticated GET to
+`https://api.pesaguard.co.ke/api/v1/admin/session` with Origin
+`https://admin.pesaguard.co.ke` returned HTTP 404 and no
+`Access-Control-Allow-Origin` header. The local API mounts this route. Deploying
+the matching API entrypoint and allowing the exact admin origin with credentials
+are required before a real Super Admin login and authenticated end-to-end checks.
+No production deployment or production administrative mutation was performed.
+
+The final browser sweep passed for all 39 implemented routes at 1440px and 390px
+under simulated API failure. The focused action checks also passed using fixtures.
+Run `npm run check:api` for a read-only production routing/CORS check; it exits
+nonzero for missing routes or invalid credentialed CORS. Override
+`VITE_PESAGUARD_API_BASE_URL` and `PESAGUARD_ADMIN_ORIGIN` to check staging.
+
+Live checker result on 2026-12-07: session, overview, and services each returned
+404 without credentialed admin-origin CORS; the admin preflight returned 403.
+These are unresolved production release blockers, not passing integration checks.

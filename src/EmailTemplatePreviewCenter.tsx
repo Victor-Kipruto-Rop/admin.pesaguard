@@ -372,6 +372,7 @@ async function copyText(value: string): Promise<void> {
 }
 
 interface EmailTemplatePreviewCenterProps {
+  refreshKey: number;
   token: string;
   isDevelopmentPreview: boolean;
   selectedKey: string;
@@ -380,6 +381,7 @@ interface EmailTemplatePreviewCenterProps {
 }
 
 export function EmailTemplatePreviewCenter({
+  refreshKey,
   token,
   isDevelopmentPreview,
   selectedKey,
@@ -426,7 +428,7 @@ export function EmailTemplatePreviewCenter({
         setCatalogError(messageFor(error));
       });
     return () => controller.abort();
-  }, [catalogRefreshVersion, isDevelopmentPreview, token]);
+  }, [catalogRefreshVersion, isDevelopmentPreview, token, refreshKey]);
 
   const categories = useMemo(
     () => [...new Set(catalog?.templates.map((template) => template.category_label) ?? [])].sort(),
@@ -483,7 +485,7 @@ export function EmailTemplatePreviewCenter({
         setPreviewError(messageFor(error));
       });
     return () => controller.abort();
-  }, [isDevelopmentPreview, refreshVersion, selectedKey, token]);
+  }, [isDevelopmentPreview, refreshVersion, selectedKey, token, refreshKey]);
 
   function onTemplateLinkClick(event: React.MouseEvent<HTMLAnchorElement>, key: string): void {
     if (

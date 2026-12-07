@@ -15,7 +15,7 @@ const views = {
   "transactions-reversals": { title: "Reversal records", channel: "REVERSAL", failures: false },
 };
 export type TransactionView = keyof typeof views;
-export default function TransactionManagement({ view, token, refreshKey }: { view: TransactionView; token: string; refreshKey: number }) {
+export default function TransactionManagement({ view, token, refreshKey, onNavigate }: { view: TransactionView; token: string; refreshKey: number; onNavigate: (page: TransactionView) => void }) {
   const config = views[view];
   const [search, setSearch] = useState("");
   const [tenant, setTenant] = useState("");
@@ -30,6 +30,7 @@ export default function TransactionManagement({ view, token, refreshKey }: { vie
   const row = detail.data;
   return <div className="operations-workspace">
     <header className="operations-heading"><div><h1>{config.title}</h1><p>Trace transaction processing across businesses, from intake to reconciliation.</p></div><button className="button button--secondary" disabled={register.loading} onClick={() => { register.retry(); detail.retry(); }}><RefreshCw size={16} aria-hidden="true" />Refresh</button></header>
+    <nav className="workspace-view-tabs" aria-label="Transaction views">{(Object.keys(views) as TransactionView[]).map(key => <button type="button" key={key} aria-current={key === view ? "page" : undefined} onClick={() => onNavigate(key)}>{key === "transactions" ? "All activity" : key === "transactions-failed" ? "Failed" : key === "transactions-reversals" ? "Reversals" : views[key].channel.replace("_", " ")}</button>)}</nav>
     <form className="operations-controls" onSubmit={event => { event.preventDefault(); setFilters({ search: search.trim(), tenant: tenant.trim(), status }); setOffset(0); setSelected(null); }}>
       <label>Transaction reference<input type="search" value={search} maxLength={120} onChange={event => setSearch(event.target.value)} placeholder="Receipt or provider reference" /></label>
       <label>Tenant ID<input value={tenant} maxLength={128} onChange={event => setTenant(event.target.value)} placeholder="All tenants" /></label>
