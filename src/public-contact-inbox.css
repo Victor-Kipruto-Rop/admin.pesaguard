@@ -1,0 +1,497 @@
+.contact-inbox {
+  display: grid;
+  gap: 20px;
+}
+
+.contact-inbox__header,
+.contact-inbox__record-header,
+.contact-inbox__row-top,
+.contact-inbox__row-bottom,
+.contact-inbox__pagination,
+.contact-inbox__pagination > div,
+.contact-inbox__timeline li > div,
+.contact-inbox__delivery-list li,
+.contact-inbox__document {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.contact-inbox__header h1,
+.contact-inbox__record-header h2 {
+  margin: 0;
+}
+
+.contact-inbox__header p:not(.eyebrow),
+.contact-inbox__record-header p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+.contact-inbox__metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.contact-inbox__metrics > div,
+.contact-inbox__queue,
+.contact-inbox__detail {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.contact-inbox__metrics > div {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+}
+
+.contact-inbox__metrics span,
+.contact-inbox__hint,
+.contact-inbox__timeline time,
+.contact-inbox__document time,
+.contact-inbox__document span,
+.contact-inbox__delivery-list small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.contact-inbox__metrics strong {
+  color: var(--forest);
+  font-size: 24px;
+}
+
+.contact-inbox__workspace {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.78fr) minmax(0, 1.8fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.contact-inbox__queue {
+  position: sticky;
+  top: 16px;
+  overflow: hidden;
+}
+
+.contact-inbox__filters,
+.contact-inbox__detail {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+}
+
+.contact-inbox__filters label,
+.contact-inbox__actions label,
+.contact-inbox__inline-form label,
+.contact-inbox__message-form label,
+.contact-inbox__document-actions label {
+  display: grid;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.contact-inbox__filters input,
+.contact-inbox__filters select,
+.contact-inbox__actions select,
+.contact-inbox__inline-form input,
+.contact-inbox__inline-form select,
+.contact-inbox__message-form textarea,
+.contact-inbox__document-actions select,
+.contact-inbox__document-actions textarea {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+}
+
+.contact-inbox__message-form textarea,
+.contact-inbox__document-actions textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+.contact-inbox__filter-row,
+.contact-inbox__actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.contact-inbox__filters .button {
+  justify-self: start;
+}
+
+.contact-inbox__list {
+  display: grid;
+  gap: 0;
+  max-height: 720px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.contact-inbox__list li {
+  border-bottom: 1px solid var(--border);
+}
+
+.contact-inbox__row {
+  display: grid;
+  width: 100%;
+  gap: 7px;
+  border: 0;
+  border-left: 3px solid transparent;
+  padding: 14px 14px 14px 12px;
+  color: var(--text);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.contact-inbox__row:hover,
+.contact-inbox__row--selected {
+  background: var(--background);
+}
+
+.contact-inbox__row--selected {
+  border-left-color: var(--green);
+}
+
+.contact-inbox__row--unread .contact-inbox__row-top > strong {
+  color: var(--forest);
+}
+
+.contact-inbox__row > span:not(.contact-inbox__row-top),
+.contact-inbox__row time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.contact-inbox__row-top > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-inbox__type {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 3px 8px;
+  color: var(--forest);
+  background: #e8f4e9;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.contact-inbox__type--security {
+  color: #8b241d;
+  background: #fff0ed;
+}
+
+.contact-inbox__row-bottom > span:first-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.contact-inbox__pagination {
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.contact-inbox__pagination button {
+  display: grid;
+  min-width: 40px;
+  min-height: 40px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.contact-inbox__pagination button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.contact-inbox__detail {
+  align-content: start;
+  min-height: 300px;
+}
+
+.contact-inbox__detail h3 {
+  margin: 0 0 12px;
+}
+
+.contact-inbox__metadata,
+.contact-inbox__details {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.contact-inbox__metadata > div,
+.contact-inbox__details > div {
+  min-width: 0;
+  border-radius: 9px;
+  padding: 11px;
+  background: var(--background);
+}
+
+.contact-inbox__metadata dt,
+.contact-inbox__details dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.contact-inbox__metadata dd,
+.contact-inbox__details dd {
+  overflow-wrap: anywhere;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.contact-inbox__section {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.contact-inbox__message {
+  margin: 0;
+  border-radius: 9px;
+  padding: 14px;
+  background: var(--background);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.contact-inbox__actions > button {
+  align-self: end;
+}
+
+.contact-inbox__inline-form,
+.contact-inbox__message-form,
+.contact-inbox__document-actions form {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.contact-inbox__inline-form > label,
+.contact-inbox__message-form > label,
+.contact-inbox__document-actions form > label {
+  flex: 1;
+}
+
+.contact-inbox__inline-form input,
+.contact-inbox__inline-form select {
+  min-width: 0;
+}
+
+.contact-inbox__checkbox {
+  display: flex !important;
+  align-items: center;
+  min-height: 42px;
+  white-space: nowrap;
+}
+
+.contact-inbox__checkbox input {
+  width: 18px;
+  min-height: 18px;
+}
+
+.contact-inbox__message-form {
+  align-items: start;
+  flex-direction: column;
+}
+
+.contact-inbox__message-form > label {
+  width: 100%;
+}
+
+.contact-inbox__message-form textarea {
+  min-height: 92px;
+}
+
+.contact-inbox__hint {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
+.contact-inbox__timeline,
+.contact-inbox__delivery-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contact-inbox__timeline li,
+.contact-inbox__delivery-list li,
+.contact-inbox__document {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px;
+}
+
+.contact-inbox__timeline p {
+  margin: 8px 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.contact-inbox__timeline li > div {
+  align-items: baseline;
+}
+
+.contact-inbox__delivery-list li > span {
+  display: grid;
+  gap: 4px;
+}
+
+.contact-inbox__delivery-event {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.contact-inbox__document {
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.contact-inbox__document > div:first-child {
+  min-width: 160px;
+}
+
+.contact-inbox__document p {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+.contact-inbox__document-actions {
+  display: grid;
+  justify-items: end;
+  gap: 10px;
+}
+
+.contact-inbox__document-actions form {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+.contact-inbox__security-note,
+.contact-inbox__error,
+.contact-inbox__notice,
+.contact-inbox__empty {
+  border-radius: 9px;
+  padding: 12px;
+}
+
+.contact-inbox__security-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: #8b241d;
+  background: #fff0ed;
+  line-height: 1.5;
+}
+
+.contact-inbox__error {
+  color: #8b241d;
+  background: #fff0ed;
+}
+
+.contact-inbox__notice {
+  color: var(--forest);
+  background: #e8f4e9;
+}
+
+.contact-inbox__error p,
+.contact-inbox__empty p {
+  margin: 0 0 10px;
+}
+
+.contact-inbox__preview {
+  margin: 20px;
+}
+
+.contact-inbox__preview h1 {
+  margin-top: 0;
+}
+
+.contact-inbox :focus-visible,
+.contact-inbox__pagination button:focus-visible,
+.contact-inbox__row:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+  .contact-inbox__workspace {
+    grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.2fr);
+  }
+
+  .contact-inbox__metadata,
+  .contact-inbox__details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .contact-inbox__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .contact-inbox__workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contact-inbox__queue {
+    position: static;
+  }
+
+  .contact-inbox__header,
+  .contact-inbox__document {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 520px) {
+  .contact-inbox__filter-row,
+  .contact-inbox__actions,
+  .contact-inbox__metadata,
+  .contact-inbox__details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contact-inbox__inline-form,
+  .contact-inbox__document-actions form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .contact-inbox__document-actions {
+    width: 100%;
+    justify-items: stretch;
+  }
+}

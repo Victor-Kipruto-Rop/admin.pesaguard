@@ -1,217 +1,2141 @@
-import { useEffect, useMemo, useState } from "react";
 import {
-  Activity, AlertCircle, Bell, ChevronDown, ChevronLeft, ChevronRight, Command,
-  ExternalLink, Menu, Search, ShieldCheck, X, RefreshCw, ArrowUpRight,
-  Building2, Users, ArrowLeftRight, ShieldAlert, Server, Clock3, CheckCircle2,
+  Activity,
+  ArrowUp,
+  Bell,
+  BriefcaseBusiness,
+  Building2,
+  Cable,
+  CalendarClock,
+  ChartNoAxesCombined,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  Code2,
+  Command,
+  CreditCard,
+  Database,
+  FileCheck2,
+  FileSearch,
+  FileText,
+  GitCompareArrows,
+  HeartPulse,
+  Inbox,
+  KeyRound,
+  LayoutDashboard,
+  Layers3,
+  LifeBuoy,
+  LogOut,
+  Mail,
+  Menu,
+  RefreshCw,
+  ScrollText,
+  Search,
+  ShieldCheck,
+  ShieldAlert,
+  SlidersHorizontal,
+  TriangleAlert,
+  UsersRound,
+  WalletCards,
+  Webhook,
+  Workflow,
+  X,
+  type LucideIcon,
 } from "lucide-react";
-import { allItems, navigation, type NavItem } from "./data/navigation";
-import { adminApi } from "./lib/api";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  AdminApiError,
+  DEVELOPMENT_PREVIEW_ACCESS_TOKEN,
+  DEVELOPMENT_PREVIEW_ENABLED,
+  adminRequest,
+  emailTemplatePreviewPath,
+  endAdminSession,
+  googleSignInUrl,
+  restoreAdminSession,
+} from "./api";
+import { formatMoney, formatStatus, formatTimestamp } from "./format";
+import { parseOptionalAmounts } from "./moneyContract";
+const TransactionManagement = lazy(() => import("./TransactionManagement"));
+const PerformancePage = lazy(() => import("./PerformancePage"));
+const MpesaManagement = lazy(() => import("./MpesaManagement"));
+import { RolesPage, UserManagement } from "./UserManagement";
+import OrganizationActions from "./OrganizationActions";
+import { parseControlCentreIdentity } from "./identityRole";
+import {
+  AccessRequestsOverviewPage,
+  AssistedRequestsPage,
+  OnboardingApplicationsPage,
+  OnboardingInvitationsPage,
+} from "./OnboardingOperations";
+import { OnboardingReviewsPage } from "./OnboardingReviews";
+import OverviewDashboard from "./OverviewDashboard";
+import { EmailStudio } from "./EmailStudio";
+import { EmailTemplatePreviewCenter } from "./EmailTemplatePreviewCenter";
+import { PublicContactInbox } from "./PublicContactInbox";
+import { NotificationOutcomes } from "./NotificationOutcomes";
+import {
+  createAdminDevelopmentPreviewActivity,
+  createAdminDevelopmentPreviewOrganization,
+  createAdminDevelopmentPreviewOverview,
+  createAdminDevelopmentPreviewPage,
+  searchAdminDevelopmentPreview,
+} from "./developmentPreview";
+import { useToast } from "./ToastNotifications";
+import type {
+  AdminIdentity,
+  AdminPage,
+  Overview,
+  PageResult,
+  SearchGroup,
+  ServiceHealth,
+} from "./types";
 
-type RecordRow = Record<string, unknown>;
-const titleCase = (value: string) => value.replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-const API_READY = Boolean(import.meta.env.VITE_ADMIN_API_BASE_URL);
+type AdminSession = {
+  accessToken: string;
+  sessionId: string;
+  identity: AdminIdentity;
+};
 
-function App() {
-  const [active, setActive] = useState("dashboard");
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [globalSearch, setGlobalSearch] = useState(false);
-  const [range, setRange] = useState("7 days");
-  const [apiState, setApiState] = useState<"checking" | "online" | "offline" | "unconfigured">("checking");
-  const [overview, setOverview] = useState<RecordRow | null>(null);
-  const [records, setRecords] = useState<RecordRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+const DEV_PREVIEW_SESSION: AdminSession = {
+  accessToken: DEVELOPMENT_PREVIEW_ACCESS_TOKEN,
+  sessionId: "local-dev-preview",
+  identity: {
+    id: "local-dev-preview",
+    username: "Developer preview",
+    role: "development-preview",
+  },
+};
 
-  const current = allItems.find(item => item.slug === active) ?? allItems[0];
-  const filteredNav = useMemo(() => navigation.map(group => ({
-    ...group, items: group.items.filter(item => !search || item.label.toLowerCase().includes(search.toLowerCase())),
-  })).filter(group => group.items.length), [search]);
+type PageState<T> =
+  | { kind: "loading" }
+  | { kind: "ready"; data: T }
+  | { kind: "error"; message: string; status: number };
 
-  useEffect(() => {
-    let alive = true;
-    if (!API_READY) { setApiState("unconfigured"); return; }
-    adminApi.health().then(result => {
-      if (alive) setApiState(result.error ? "offline" : "online");
-    });
-    return () => { alive = false; };
-  }, []);
+type NavItem = {
+  label: string;
+  page?: AdminPage;
+  href?: string;
+};
 
-  useEffect(() => {
-    let alive = true;
-    if (active === "dashboard") {
-      setLoading(true);
-      adminApi.overview().then(result => {
-        if (!alive) return;
-        setOverview(result.data);
-        setError(result.error || "");
-        setLoading(false);
-      });
-    } else {
-      const resource = active.replace(/-/g, "_");
-      setLoading(true);
-      adminApi.list(resource).then(result => {
-        if (!alive) return;
-        const payload = result.data as { items?: RecordRow[] } | null;
-        setRecords(Array.isArray(payload?.items) ? payload!.items! : []);
-        setError(result.error || "");
-        setLoading(false);
-      });
-    }
-    return () => { alive = false; };
-  }, [active]);
+type NavSection = {
+  title: string;
+  icon: LucideIcon;
+  items: NavItem[];
+};
 
-  const navigate = (item: NavItem) => {
-    setActive(item.slug);
-    setMobileOpen(false);
-    setError("");
+const navigation: NavSection[] = [
+  {
+    title: "Dashboard",
+    icon: LayoutDashboard,
+    items: [
+      { page: "overview", label: "Platform Overview" },
+      { page: "performance", label: "Performance Metrics" },
+    ],
+  },
+  {
+    title: "Onboarding Management",
+    icon: Workflow,
+    items: [
+      { page: "onboarding-overview", label: "Overview" },
+      { page: "assisted-requests", label: "Access Requests" },
+      { page: "onboarding-invitations", label: "Invitations" },
+      { page: "onboarding", label: "Organization Applications" },
+      { page: "assisted-onboarding", label: "Assisted Onboarding" },
+    ],
+  },
+  {
+    title: "Tenants",
+    icon: Building2,
+    items: [
+      { page: "organizations", label: "All Tenants" },
+      { page: "active-tenants", label: "Active Tenants" },
+      { page: "pending-tenants", label: "Pending Tenants" },
+      { page: "suspended-tenants", label: "Suspended Tenants" },
+    ],
+  },
+  {
+    title: "User Management",
+    icon: UsersRound,
+    items: [
+      { page: "users", label: "All Users" },
+      { page: "administrators", label: "Administrators" },
+      { page: "roles", label: "Roles & Permissions" },
+    ],
+  },
+  {
+    title: "Business Verification",
+    icon: FileCheck2,
+    items: [
+      { page: "approved-businesses", label: "Approved Businesses" },
+      { page: "rejected-applications", label: "Rejected Applications" },
+      { page: "verification-history", label: "Verification History" },
+    ],
+  },
+  {
+    title: "M-Pesa Integrations",
+    icon: Cable,
+    items: [
+      { page: "mpesa-connections", label: "Daraja Connections" },
+      { page: "mpesa-credentials", label: "API Credentials" },
+      { page: "mpesa-health", label: "Integration Health" },
+      { page: "mpesa-callbacks", label: "Callback Configuration" },
+    ],
+  },
+  {
+    title: "Transactions",
+    icon: Activity,
+    items: [
+      { page: "transactions", label: "All Transactions" },
+      { page: "transactions-c2b", label: "C2B Transactions" },
+      { page: "transactions-b2c", label: "B2C Transactions" },
+      { page: "transactions-b2b", label: "B2B Transactions" },
+      { page: "transactions-stk", label: "STK Push" },
+      { page: "transactions-failed", label: "Failed Transactions" },
+      { page: "transactions-reversals", label: "Reversals" },
+    ],
+  },
+  {
+    title: "Fraud & Risk",
+    icon: ShieldAlert,
+    items: [
+      { page: "risk", label: "Fraud Monitoring" },
+      { label: "Suspicious Transactions" },
+      { label: "Risk Rules" },
+      { label: "Blocklists" },
+      { label: "Investigation Cases" },
+    ],
+  },
+  {
+    title: "Reconciliation",
+    icon: GitCompareArrows,
+    items: [
+      { page: "reconciliation", label: "Reconciliation Overview" },
+      { label: "Unmatched Transactions" },
+      { page: "exceptions", label: "Discrepancies" },
+      { label: "Reconciliation Reports" },
+    ],
+  },
+  {
+    title: "Analytics",
+    icon: ChartNoAxesCombined,
+    items: [
+      { label: "Platform Analytics" },
+      { label: "Transaction Analytics" },
+      { label: "Tenant Analytics" },
+      { label: "Revenue Analytics" },
+    ],
+  },
+  {
+    title: "Reports",
+    icon: FileText,
+    items: [
+      { label: "Financial Reports" },
+      { label: "Transaction Reports" },
+      { label: "Fraud Reports" },
+      { label: "Tenant Reports" },
+    ],
+  },
+  {
+    title: "Alerts & Notifications",
+    icon: Bell,
+    items: [
+      { label: "Security Alerts" },
+      { label: "Transaction Alerts" },
+      { label: "System Notifications" },
+    ],
+  },
+  {
+    title: "Communications",
+    icon: Inbox,
+    items: [
+      { page: "contact-inbox", label: "Public Contact Inbox" },
+      { page: "email-studio", label: "Email Studio" },
+      { page: "email-template-previews", label: "Email Template Previews" },
+      { page: "notification-outcomes", label: "Notification Outcomes" },
+    ],
+  },
+  {
+    title: "Audit Logs",
+    icon: ScrollText,
+    items: [
+      { label: "User Activities" },
+      { label: "Admin Activities" },
+      { label: "Security Events" },
+      { label: "API Activity" },
+      { page: "activity", label: "All Activity (current audit view)" },
+    ],
+  },
+  {
+    title: "System Health",
+    icon: HeartPulse,
+    items: [
+      { page: "services", label: "Service Status" },
+      { label: "Database Health" },
+      { label: "Queue Monitoring" },
+      { label: "Worker Health" },
+      { label: "API Health" },
+    ],
+  },
+  {
+    title: "Background Jobs",
+    icon: CalendarClock,
+    items: [
+      { label: "Job Monitoring" },
+      { label: "Failed Jobs" },
+      { label: "Retry Queue" },
+      { label: "Scheduled Tasks" },
+      { page: "ingestion", label: "Import Jobs (current view)" },
+    ],
+  },
+  {
+    title: "Webhooks",
+    icon: Webhook,
+    items: [
+      { label: "Callback Events" },
+      { label: "Delivery Attempts" },
+      { label: "Failed Deliveries" },
+      { label: "Webhook Logs" },
+    ],
+  },
+  {
+    title: "API Management",
+    icon: Code2,
+    items: [
+      { label: "API Keys" },
+      { label: "API Usage" },
+      { label: "Rate Limits" },
+      { label: "API Logs" },
+    ],
+  },
+  {
+    title: "Billing & Subscriptions",
+    icon: CreditCard,
+    items: [
+      { label: "Subscription Plans" },
+      { label: "Tenant Subscriptions" },
+      { label: "Invoices" },
+      { label: "Payment History" },
+    ],
+  },
+  {
+    title: "Revenue Management",
+    icon: WalletCards,
+    items: [
+      { label: "Platform Revenue" },
+      { label: "Transaction Fees" },
+      { label: "Revenue Analytics" },
+    ],
+  },
+  {
+    title: "Usage Management",
+    icon: BriefcaseBusiness,
+    items: [
+      { label: "API Consumption" },
+      { label: "Transaction Limits" },
+      { label: "Storage Usage" },
+    ],
+  },
+  {
+    title: "Pricing & Plans",
+    icon: SlidersHorizontal,
+    items: [
+      { label: "Create Plans" },
+      { label: "Edit Plans" },
+      { label: "Feature Limits" },
+      { label: "Pricing Rules" },
+    ],
+  },
+  {
+    title: "Platform Settings",
+    icon: SlidersHorizontal,
+    items: [
+      { label: "General Settings" },
+      { label: "Branding" },
+      { label: "Localization" },
+      { label: "Timezone" },
+    ],
+  },
+  {
+    title: "Security Settings",
+    icon: KeyRound,
+    items: [
+      { label: "Authentication" },
+      { label: "MFA Policies" },
+      { label: "Session Management" },
+      { label: "IP Restrictions" },
+    ],
+  },
+  {
+    title: "Notification Settings",
+    icon: Mail,
+    items: [
+      { label: "Email Configuration" },
+      { label: "SMS Configuration" },
+      { label: "Alert Templates" },
+    ],
+  },
+  {
+    title: "Infrastructure Settings",
+    icon: Database,
+    items: [
+      { label: "Database Configuration" },
+      { label: "Queue Configuration" },
+      { label: "Storage Configuration" },
+    ],
+  },
+  {
+    title: "Feature Management",
+    icon: Workflow,
+    items: [
+      { label: "Feature Flags" },
+      { label: "Module Access" },
+      { label: "Beta Features" },
+    ],
+  },
+  {
+    title: "Maintenance",
+    icon: Layers3,
+    items: [
+      { label: "Maintenance Mode" },
+      { label: "System Backups" },
+      { label: "Data Retention" },
+    ],
+  },
+  {
+    title: "Support Center",
+    icon: LifeBuoy,
+    items: [
+      { label: "Support Tickets" },
+      { label: "Open Tickets" },
+      { label: "Resolved Tickets" },
+    ],
+  },
+  {
+    title: "Announcements",
+    icon: Mail,
+    items: [
+      { label: "Platform Announcements" },
+      { label: "Maintenance Notices" },
+    ],
+  },
+  {
+    title: "Documentation",
+    icon: FileSearch,
+    items: [
+      { label: "API Documentation", href: "https://docs.pesaguard.co.ke" },
+      { label: "Integration Guides" },
+    ],
+  },
+  {
+    title: "Super Admin Profile",
+    icon: UsersRound,
+    items: [
+      { label: "My Profile" },
+      { label: "Change Password" },
+      { label: "MFA" },
+      { label: "Active Sessions" },
+    ],
+  },
+];
+
+const pagePaths: Record<AdminPage, string> = {
+  overview: "/",
+  performance: "/performance",
+  "mpesa-connections": "/integrations/mpesa/connections",
+  "mpesa-credentials": "/integrations/mpesa/credentials",
+  "mpesa-health": "/integrations/mpesa/health",
+  "mpesa-callbacks": "/integrations/mpesa/callbacks",
+
+  activity: "/activity",
+  organizations: "/organizations",
+  "active-tenants": "/tenants/active",
+  "pending-tenants": "/tenants/pending",
+  "suspended-tenants": "/tenants/suspended",
+  "approved-businesses": "/verification/approved",
+  "rejected-applications": "/verification/rejected",
+  "verification-history": "/verification/history",
+  users: "/users",
+  administrators: "/users/administrators",
+  roles: "/users/roles",
+  "onboarding-overview": "/onboarding/overview",
+  "onboarding-invitations": "/onboarding/invitations",
+  onboarding: "/onboarding",
+  "onboarding-evidence": "/onboarding/evidence",
+  "assisted-requests": "/onboarding/access-requests",
+  "assisted-onboarding": "/onboarding/assisted",
+  "contact-inbox": "/contact-inbox",
+  transactions: "/transactions",
+  "transactions-c2b": "/transactions/c2b",
+  "transactions-b2c": "/transactions/b2c",
+  "transactions-b2b": "/transactions/b2b",
+  "transactions-stk": "/transactions/stk",
+  "transactions-failed": "/transactions/failed",
+  "transactions-reversals": "/transactions/reversals",
+
+  reconciliation: "/reconciliation",
+  exceptions: "/exceptions",
+  risk: "/risk",
+  ingestion: "/ingestion",
+  services: "/services",
+  "email-studio": "/email-studio",
+  "email-template-previews": "/communications/email-templates",
+  "notification-outcomes": "/notification-outcomes",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parsePageResult(value: unknown): PageResult<Record<string, unknown>> {
+  if (
+    !isRecord(value)
+    || !Array.isArray(value.items)
+    || typeof value.total !== "number"
+    || typeof value.limit !== "number"
+    || typeof value.offset !== "number"
+    || !value.items.every(isRecord)
+  ) {
+    throw new Error("The API returned an invalid paginated response.");
+  }
+  return {
+    items: value.items.filter(isRecord),
+    total: value.total,
+    limit: value.limit,
+    offset: value.offset,
   };
+}
+
+function parseOptionalCount(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`The API returned an invalid ${field} count.`);
+  }
+  return value;
+}
+
+function parseOptionalCountMap(value: unknown, field: string): Record<string, number> | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new Error(`The API returned an invalid ${field} breakdown.`);
+  const entries = Object.entries(value);
+  if (!entries.every(([, count]) => typeof count === "number" && Number.isSafeInteger(count) && count >= 0)) {
+    throw new Error(`The API returned an invalid ${field} breakdown.`);
+  }
+  return Object.fromEntries(entries) as Record<string, number>;
+}
+
+function parseOptionalTrend(value: unknown): Overview["transactions"]["trend"] {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error("The API returned an invalid transaction trend.");
+  return value.map((point) => {
+    if (
+      !isRecord(point)
+      || typeof point.timestamp !== "string"
+      || !Number.isFinite(Date.parse(point.timestamp))
+    ) {
+      throw new Error("The API returned an invalid transaction trend point.");
+    }
+    const successful = parseOptionalCount(point.successful, "successful transaction");
+    const failed = parseOptionalCount(point.failed, "failed transaction");
+    const pending = parseOptionalCount(point.pending, "pending transaction");
+    if (successful === undefined || failed === undefined || pending === undefined) {
+      throw new Error("The API returned an incomplete transaction trend point.");
+    }
+    return { timestamp: point.timestamp, successful, failed, pending };
+  });
+}
+
+function parseOverview(value: unknown): Overview {
+  if (!isRecord(value) || typeof value.as_of !== "string") {
+    throw new Error("The API returned an invalid overview response.");
+  }
+  const sections = ["organizations", "transactions", "reconciliation", "exceptions", "risk", "ingestion"];
+  if (!sections.every((key) => isRecord(value[key]))) {
+    throw new Error("The API returned an incomplete overview response.");
+  }
+  const organizations = value.organizations as Record<string, unknown>;
+  const transactions = value.transactions as Record<string, unknown>;
+  const reconciliation = value.reconciliation as Record<string, unknown>;
+  const exceptions = value.exceptions as Record<string, unknown>;
+  const risk = value.risk as Record<string, unknown>;
+  const ingestion = value.ingestion as Record<string, unknown>;
+  const counts = [
+    organizations.total, organizations.active, organizations.pending_onboarding,
+    transactions.total, transactions.today, reconciliation.runs, exceptions.open,
+    risk.high_or_critical_assessments, ingestion.failed_jobs,
+  ];
+  if (!counts.every((count) => typeof count === "number" && Number.isFinite(count) && count >= 0)) {
+    throw new Error("The API returned invalid overview counts.");
+  }
+  return {
+    as_of: value.as_of,
+    ...(value.data_source === "development_preview_samples"
+      ? { data_source: "development_preview_samples" as const }
+      : {}),
+    organizations: {
+      total: organizations.total as number,
+      active: organizations.active as number,
+      pending_onboarding: organizations.pending_onboarding as number,
+    },
+    transactions: {
+      total: transactions.total as number,
+      today: transactions.today as number,
+      ...(parseOptionalCount(transactions.recent_30_days, "recent 30-day transaction") !== undefined
+        ? { recent_30_days: parseOptionalCount(transactions.recent_30_days, "recent 30-day transaction") }
+        : {}),
+      ...(parseOptionalCount(transactions.successful_total, "successful transaction") !== undefined
+        ? { successful_total: parseOptionalCount(transactions.successful_total, "successful transaction") }
+        : {}),
+      ...(parseOptionalCount(transactions.failed_total, "failed transaction") !== undefined
+        ? { failed_total: parseOptionalCount(transactions.failed_total, "failed transaction") }
+        : {}),
+      ...(transactions.amount_by_currency !== undefined
+        ? { amount_by_currency: parseOptionalAmounts(transactions.amount_by_currency) }
+        : {}),
+      ...(transactions.trend !== undefined ? { trend: parseOptionalTrend(transactions.trend) } : {}),
+      ...(transactions.payment_methods !== undefined
+        ? { payment_methods: parseOptionalCountMap(transactions.payment_methods, "payment-method") }
+        : {}),
+    },
+    reconciliation: { runs: reconciliation.runs as number },
+    exceptions: { open: exceptions.open as number },
+    risk: { high_or_critical_assessments: risk.high_or_critical_assessments as number },
+    ingestion: { failed_jobs: ingestion.failed_jobs as number },
+  };
+}
+
+function parseIdentity(value: unknown): AdminIdentity {
+  return parseControlCentreIdentity(value);
+}
+
+function parseHealth(value: unknown): ServiceHealth {
+  if (!isRecord(value) || typeof value.status !== "string") {
+    throw new Error("The health API returned an invalid response.");
+  }
+  const checks = isRecord(value.checks) ? value.checks : {};
+  return { ...checks, status: value.status };
+}
+
+function routeFromPath(path: string): {
+  page: AdminPage | "organization-detail";
+  organizationId?: string;
+  emailTemplateKey?: string;
+} {
+  const emailTemplateBasePath = "/communications/email-templates";
+  const emailTemplatePreviewPrefix = `${emailTemplateBasePath}/preview/`;
+  if (path === emailTemplateBasePath) return { page: "email-template-previews" };
+  if (path.startsWith(emailTemplatePreviewPrefix)) {
+    const encodedKey = path.slice(emailTemplatePreviewPrefix.length);
+    if (encodedKey && !encodedKey.includes("/")) {
+      let emailTemplateKey = encodedKey;
+      try {
+        emailTemplateKey = decodeURIComponent(encodedKey);
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+      }
+      if (emailTemplateKey && !emailTemplateKey.includes("/")) {
+        return { page: "email-template-previews", emailTemplateKey };
+      }
+    }
+  }
+  if (path.startsWith("/organizations/")) {
+    const id = decodeURIComponent(path.slice("/organizations/".length));
+    if (id && !id.includes("/")) return { page: "organization-detail", organizationId: id };
+  }
+  if (path === "/audit") return { page: "activity" };
+  const entry = Object.entries(pagePaths).find(([, route]) => route === path);
+  return { page: (entry?.[0] as AdminPage | undefined) ?? "overview" };
+}
+
+function statusTone(value: unknown): string {
+  const status = typeof value === "string" ? value.toLowerCase() : "";
+  if (["active", "ok", "healthy", "reconciled", "matched", "completed", "verified", "resolved"].includes(status)) return "good";
+  if (["pending", "queued", "submitted", "under_review", "degraded", "warning", "medium", "needs_review"].includes(status)) return "warning";
+  if (["failed", "unhealthy", "critical", "high", "rejected", "suspended", "escalated"].includes(status)) return "danger";
+  return "neutral";
+}
+
+function friendlyError(error: unknown): { message: string; status: number } {
+  if (error instanceof AdminApiError) {
+    if (error.status === 401) return { message: "Your PesaGuard session has expired. Sign in again to continue.", status: 401 };
+    if (error.status === 403 && error.message.includes("mfa")) {
+      return {
+        message: "A verified multi-factor administrator session is required. Sign in with MFA or contact another Super Admin to enable it.",
+        status: 403,
+      };
+    }
+    if (error.status === 403) return { message: "Your account is not authorized to use the Super Admin Control Centre.", status: 403 };
+    if (error.status === 0 || error.status >= 500) return { message: "The PesaGuard API is unavailable. No sample data is being shown.", status: error.status };
+    return { message: error.message, status: error.status };
+  }
+  return {
+    message: error instanceof Error ? error.message : "The request could not be completed.",
+    status: 0,
+  };
+}
+
+class PageErrorBoundary extends Component<
+  { children: ReactNode; resetKey: string },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidUpdate(previous: Readonly<{ resetKey: string }>): void {
+    if (previous.resetKey !== this.props.resetKey && this.state.failed) {
+      this.setState({ failed: false });
+    }
+  }
+
+  render(): ReactNode {
+    if (this.state.failed) {
+      return (
+        <section className="state-card state-card--error" role="alert">
+          <TriangleAlert size={20} aria-hidden="true" />
+          <div>
+            <h2>This workspace could not be displayed</h2>
+            <p>Reload this page section to try again.</p>
+            <button type="button" className="button button--secondary" onClick={() => this.setState({ failed: false })}>
+              Try again
+            </button>
+          </div>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function LoadingState({ label = "Loading platform data…" }: { label?: string }) {
+  return (
+    <div className="loading-state" role="status">
+      <span className="spinner" aria-hidden="true" />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function StateMessage({
+  title,
+  message,
+  onRetry,
+  tone = "error",
+}: {
+  title: string;
+  message: string;
+  onRetry?: () => void;
+  tone?: "error" | "neutral";
+}) {
+  return (
+    <section className={`state-card state-card--${tone}`} role={tone === "error" ? "alert" : "status"}>
+      {tone === "error" ? <TriangleAlert size={20} aria-hidden="true" /> : <FileSearch size={20} aria-hidden="true" />}
+      <div>
+        <h2>{title}</h2>
+        <p>{message}</p>
+        {onRetry && (
+          <button type="button" className="button button--secondary" onClick={onRetry}>
+            <RefreshCw size={15} aria-hidden="true" /> Try again
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function StatusBadge({ value }: { value: unknown }) {
+  return <span className={`status-badge status-badge--${statusTone(value)}`}>{formatStatus(value)}</span>;
+}
+
+function useAdminSession() {
+  const isDevelopmentPreview = DEVELOPMENT_PREVIEW_ENABLED;
+  const [session, setSession] = useState<AdminSession | null>(() =>
+    isDevelopmentPreview ? DEV_PREVIEW_SESSION : null
+  );
+  const [state, setState] = useState<"checking" | "signed-in" | "signed-out" | "forbidden" | "error">(
+    isDevelopmentPreview ? "signed-in" : "checking"
+  );
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const restore = useCallback(async () => {
+    if (isDevelopmentPreview) {
+      setSession(DEV_PREVIEW_SESSION);
+      setState("signed-in");
+      setErrorMessage("");
+      return;
+    }
+    setState("checking");
+    setErrorMessage("");
+    try {
+      const restored = await restoreAdminSession();
+      const rawIdentity = await adminRequest<unknown>("/api/v1/admin/session", restored.accessToken);
+      const identity = parseIdentity(rawIdentity);
+      setSession({ ...restored, identity });
+      setState("signed-in");
+    } catch (error) {
+      setSession(null);
+      const failure = friendlyError(error);
+      if (failure.status === 401) {
+        setState("signed-out");
+      } else if (failure.status === 403) {
+        setErrorMessage(failure.message);
+        setState("forbidden");
+      } else {
+        setErrorMessage(failure.message);
+        setState("error");
+      }
+    }
+  }, [isDevelopmentPreview]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setGlobalSearch(true); }
-      if (event.key === "Escape") { setGlobalSearch(false); setMobileOpen(false); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    void restore();
+  }, [restore]);
 
-  const navContent = (
+  const signOut = useCallback(async (): Promise<string | null> => {
+    if (!session) return null;
+    if (isDevelopmentPreview && session.accessToken === DEVELOPMENT_PREVIEW_ACCESS_TOKEN) {
+      setSession(null);
+      setState("signed-out");
+      setErrorMessage("");
+      return null;
+    }
+    try {
+      await endAdminSession(session.accessToken, session.sessionId);
+      setSession(null);
+      setState("signed-out");
+      setErrorMessage("");
+      return null;
+    } catch (error) {
+      const message = friendlyError(error).message;
+      setErrorMessage(message);
+      return message;
+    }
+  }, [isDevelopmentPreview, session]);
+
+  return { session, state, errorMessage, restore, signOut, isDevelopmentPreview };
+}
+
+function SignInScreen({
+  state,
+  errorMessage,
+  onRetry,
+}: {
+  state: "checking" | "signed-out" | "forbidden" | "error";
+  errorMessage: string;
+  onRetry: () => void;
+}) {
+  if (state === "checking") {
+    return (
+      <main className="auth-page">
+        <LoadingState label="Checking your PesaGuard administrator session…" />
+      </main>
+    );
+  }
+
+  const denied = state === "forbidden";
+  return (
+    <main className="auth-page">
+      <section className="auth-card">
+        <div className="brand-lockup brand-lockup--large">
+          <span className="brand-mark" aria-hidden="true"><img src="/pesaguard-brand-mark.svg" alt="" /></span>
+          <span className="brand-word"><span className="brand-word__pesa">Pesa</span><span className="brand-word__guard">Guard</span></span>
+        </div>
+        <p className="eyebrow">Platform Control Centre</p>
+        <h1>{denied ? "Administrator access required" : "Sign in to continue"}</h1>
+        <p className="auth-card__description">
+          {denied
+            ? errorMessage.includes("multi-factor")
+              ? "This Super Admin session has not completed multi-factor verification. Complete MFA or ask another Super Admin to help enable it."
+              : "This identity is valid, but it does not have the backend-enforced super-admin role and global permission."
+            : "Continue with your existing PesaGuard identity. The Control Centre only accepts an explicitly provisioned Super Admin."}
+        </p>
+        {errorMessage && <p className="inline-error" role="alert">{errorMessage}</p>}
+        {denied ? (
+          <button type="button" className="button button--primary button--wide" onClick={onRetry}>
+            <RefreshCw size={16} aria-hidden="true" /> Check administrator access
+          </button>
+        ) : (
+          <>
+            <a className="button button--primary button--wide" href={googleSignInUrl()} target="_blank" rel="noreferrer">
+              Continue with PesaGuard sign-in
+              <ArrowUp size={15} aria-hidden="true" />
+            </a>
+            <p className="auth-card__hint">
+              Sign-in uses the existing PesaGuard identity provider. After authentication returns to the tenant app,
+              come back to this tab and check access. New identities are not granted administrator privileges.
+            </p>
+            <button type="button" className="button button--text" onClick={onRetry}>
+              I already signed in · check session
+            </button>
+          </>
+        )}
+      </section>
+      <div className="auth-page__footer">Secure platform operations · PesaGuard</div>
+    </main>
+  );
+}
+
+function OverviewPage({
+  overview,
+  activity,
+  services,
+  onNavigate,
+  onRetry,
+}: {
+  overview: PageState<Overview>;
+  activity: PageState<PageResult<Record<string, unknown>>>;
+  services: PageState<ServiceHealth>;
+  onNavigate: (page: AdminPage) => void;
+  onRetry: () => void;
+}) {
+  if (overview.kind === "loading") return <LoadingState />;
+  if (overview.kind === "error") {
+    return <StateMessage title="Platform overview is unavailable" message={overview.message} onRetry={onRetry} />;
+  }
+
+  return (
+    <OverviewDashboard
+      data={overview.data}
+      activity={activity.kind === "ready" ? activity.data : null}
+      activityLoading={activity.kind === "loading"}
+      activityError={activity.kind === "error" ? activity.message : undefined}
+      services={services.kind === "ready" ? services.data : null}
+      onNavigate={onNavigate}
+      onRefresh={onRetry}
+    />
+  );
+}
+
+function healthLabel(status: string): string {
+  if (status === "ok" || status === "healthy") return "All checked dependencies operational";
+  if (status === "degraded") return "Degraded performance";
+  if (status === "failed" || status === "unhealthy") return "Service disruption";
+  return "Status unknown";
+}
+
+function ServiceChecks({ health, compact = false }: { health: ServiceHealth; compact?: boolean }) {
+  const items = Object.entries(health)
+    .filter(([key, value]) => key !== "status" && isRecord(value) && typeof value.status === "string")
+    .map(([name, value]) => ({ name, status: (value as { status: string }).status }));
+  if (!items.length) {
+    return <p className="empty-inline">The API did not report individual dependency states.</p>;
+  }
+  return (
+    <div className={`service-checks${compact ? " service-checks--compact" : ""}`}>
+      {items.map(({ name, status }) => (
+        <div className="service-check" key={name}>
+          <span className={`service-check__dot service-check__dot--${statusTone(status)}`} />
+          <span>{formatStatus(name)}</span>
+          <StatusBadge value={status} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type ListPageKey = "organizations" | "transactions" | "reconciliation" | "exceptions" | "risk" | "ingestion" | "activity";
+
+type Column = { key: string; label: string; kind?: "status" | "date" | "amount" };
+
+const listPages: Partial<Record<ListPageKey, {
+  title: string;
+  description: string;
+  endpoint: string;
+  columns: Column[];
+  searchLabel: string;
+  statusLabel?: string;
+}>> = {
+  organizations: {
+    title: "All organizations",
+    description: "Cross-tenant organization register. Account state is read-only in this workspace.",
+    endpoint: "/api/v1/admin/organizations",
+    searchLabel: "Search organizations",
+    statusLabel: "Organization status",
+    columns: [
+      { key: "name", label: "Organization" },
+      { key: "tenant_id", label: "Tenant" },
+      { key: "status", label: "Account status", kind: "status" },
+      { key: "onboarding_method", label: "Onboarding" },
+      { key: "created_at", label: "Registered", kind: "date" },
+      { key: "actions", label: "" },
+    ],
+  },
+  transactions: {
+    title: "Global transactions",
+    description: "Paginated cross-tenant payment register. Personal payment details and provider payloads are intentionally excluded.",
+    endpoint: "/api/v1/admin/transactions",
+    searchLabel: "Search transaction reference",
+    statusLabel: "Processing status",
+    columns: [
+      { key: "reference", label: "Transaction reference" },
+      { key: "tenant_id", label: "Tenant" },
+      { key: "source", label: "Source" },
+      { key: "amount", label: "Amount", kind: "amount" },
+      { key: "transaction_date", label: "Transaction date" },
+      { key: "status", label: "Status", kind: "status" },
+    ],
+  },
+  reconciliation: {
+    title: "Reconciliation monitor",
+    description: "Persisted reconciliation match records. Run-level orchestration and safe retry APIs are not yet exposed globally.",
+    endpoint: "/api/v1/admin/reconciliation",
+    searchLabel: "Filter by tenant ID",
+    statusLabel: "Match status",
+    columns: [
+      { key: "id", label: "Match record" },
+      { key: "tenant_id", label: "Tenant" },
+      { key: "transaction_id", label: "Transaction" },
+      { key: "status", label: "Result", kind: "status" },
+      { key: "match_score", label: "Match score" },
+      { key: "created_at", label: "Recorded", kind: "date" },
+    ],
+  },
+  exceptions: {
+    title: "Exceptions & failures",
+    description: "Global discrepancy records with status and severity. Administrative assignment and resolution actions are not enabled here.",
+    endpoint: "/api/v1/admin/exceptions",
+    searchLabel: "Filter by tenant ID",
+    statusLabel: "Resolution status",
+    columns: [
+      { key: "id", label: "Exception" },
+      { key: "tenant_id", label: "Tenant" },
+      { key: "transaction_reference", label: "Transaction" },
+      { key: "category", label: "Category" },
+      { key: "severity", label: "Severity", kind: "status" },
+      { key: "status", label: "Status", kind: "status" },
+      { key: "detected_at", label: "Detected", kind: "date" },
+    ],
+  },
+  risk: {
+    title: "Global risk monitoring",
+    description: "Persisted explainable risk assessments. A risk score is not a determination of fraud.",
+    endpoint: "/api/v1/admin/risk",
+    searchLabel: "Filter by tenant ID",
+    statusLabel: "Risk level",
+    columns: [
+      { key: "tenant_id", label: "Tenant" },
+      { key: "transaction_id", label: "Transaction" },
+      { key: "risk_score", label: "Score" },
+      { key: "risk_level", label: "Assessment", kind: "status" },
+      { key: "action", label: "System action" },
+      { key: "created_at", label: "Detected", kind: "date" },
+    ],
+  },
+  ingestion: {
+    title: "Import jobs",
+    description: "Recorded import jobs and aggregate row counts. Error payloads and file contents are never returned.",
+    endpoint: "/api/v1/admin/ingestion",
+    searchLabel: "Filter by tenant ID",
+    statusLabel: "Job status",
+    columns: [
+      { key: "id", label: "Job" },
+      { key: "tenant_id", label: "Tenant" },
+      { key: "source", label: "Source" },
+      { key: "status", label: "Status", kind: "status" },
+      { key: "records_received", label: "Received" },
+      { key: "records_valid", label: "Valid" },
+      { key: "records_failed", label: "Failed" },
+      { key: "created_at", label: "Created", kind: "date" },
+    ],
+  },
+  activity: {
+    title: "Activity & audit",
+    description: "Read-only history from the action and business audit ledgers, including recorded intervention reasons. Refreshes every minute while this page is visible.",
+    endpoint: "/api/v1/admin/activity",
+    searchLabel: "Audit events",
+    columns: [
+      { key: "event_type", label: "Action" },
+      { key: "actor", label: "Actor" },
+      { key: "tenant_id", label: "Tenant context" },
+      { key: "resource_type", label: "Resource type" },
+      { key: "resource_id", label: "Resource reference" },
+      { key: "reason", label: "Reason" },
+      { key: "outcome", label: "Outcome", kind: "status" },
+      { key: "created_at", label: "Time", kind: "date" },
+    ],
+  },
+};
+
+function queryForList(page: ListPageKey, search: string, status: string, tenant: string, severity: string, offset: number): string {
+  const params = new URLSearchParams({ limit: "25", offset: String(offset) });
+  if (page === "organizations") {
+    if (search.trim()) params.set("search", search.trim());
+    if (status) params.set("status", status);
+  } else if (page === "transactions") {
+    if (search.trim()) params.set("search", search.trim());
+    if (status) params.set("status", status);
+    if (tenant.trim()) params.set("tenant_id", tenant.trim());
+  } else if (page === "exceptions") {
+    if (search.trim()) params.set("search", search.trim());
+    if (status) params.set("status", status);
+    if (severity) params.set("severity", severity);
+    if (tenant.trim()) params.set("tenant_id", tenant.trim());
+  } else if (page === "risk") {
+    if (status) params.set("risk_level", status);
+    if (tenant.trim()) params.set("tenant_id", tenant.trim());
+  } else if (page === "reconciliation" || page === "ingestion") {
+    if (status) params.set("status", status);
+    if (tenant.trim()) params.set("tenant_id", tenant.trim());
+  }
+  return `${listPages[page]?.endpoint}?${params.toString()}`;
+}
+
+function DataTable({
+  page,
+  rows,
+  total,
+  offset,
+  busy,
+  onPage,
+  onOpenOrganization,
+}: {
+  page: ListPageKey;
+  rows: Array<Record<string, unknown>>;
+  total: number;
+  offset: number;
+  busy: boolean;
+  onPage: (offset: number) => void;
+  onOpenOrganization: (id: string) => void;
+}) {
+  const columns = listPages[page]?.columns ?? [];
+  const formatCell = (column: Column, row: Record<string, unknown>) => {
+    if (column.key === "actions" && page === "organizations") {
+      return (
+        <button type="button" className="row-link" onClick={() => onOpenOrganization(String(row.id))}>
+          Inspect <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      );
+    }
+    if (column.key === "reason") {
+      const details = row.details;
+      return isRecord(details) && typeof details.reason === "string" && details.reason
+        ? details.reason
+        : "—";
+    }
+    const value = row[column.key];
+    if (column.kind === "status") return <StatusBadge value={value} />;
+    if (column.kind === "date") return formatTimestamp(value);
+    if (column.kind === "amount") return <span className="amount-cell">{typeof value === "string" && typeof row.currency === "string" ? formatMoney(value, row.currency) : "Unavailable"}</span>;
+    if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    return value === null || value === undefined || value === "" ? "—" : String(value);
+  };
+  const pageSize = 25;
+  const start = total === 0 ? 0 : offset + 1;
+  const end = Math.min(offset + pageSize, total);
+
+  return (
     <>
-      <div className="brand">
-        <div className="brand-mark"><ShieldCheck size={22} strokeWidth={2.5}/></div>
-        {!collapsed && <div className="brand-copy"><strong>PesaGuard</strong><span>SUPER ADMIN</span></div>}
-        <button className="icon-button mobile-close" onClick={() => setMobileOpen(false)} aria-label="Close navigation"><X size={18}/></button>
+      <div className={`table-wrap${busy ? " table-wrap--busy" : ""}`}>
+        <table className="data-table">
+          <thead><tr>{columns.map((column) => <th key={column.key} scope="col">{column.label}</th>)}</tr></thead>
+          <tbody>
+            {!busy && rows.length === 0 && (
+              <tr><td className="table-empty" colSpan={columns.length}>No records match this query.</td></tr>
+            )}
+            {rows.map((row, index) => (
+              <tr key={String(row.id ?? `${page}-${index}`)}>
+                {columns.map((column) => (
+                  <td key={column.key}>{formatCell(column, row)}</td>
+                ))}
+              </tr>
+            ))}
+            {busy && rows.length === 0 && (
+              <tr><td className="table-empty" colSpan={columns.length}><LoadingState label="Loading records…" /></td></tr>
+            )}
+          </tbody>
+        </table>
       </div>
-      <div className="workspace-switch">
-        <div className="workspace-avatar">PG</div>
-        {!collapsed && <div className="workspace-copy"><strong>Platform workspace</strong><span>Global administration</span></div>}
-        {!collapsed && <ChevronDown size={15} className="muted-icon"/>}
-      </div>
-      <div className="nav-search"><Search size={15}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Find a page..." aria-label="Find a page"/><kbd>/</kbd></div>
-      <nav className="sidebar-nav" aria-label="Admin navigation">
-        {filteredNav.map(group => <section className="nav-group" key={group.id}>
-          {!collapsed && <div className="nav-heading">{group.title}</div>}
-          {group.items.map(item => {
-            const Icon = item.icon;
-            return <button key={item.slug} title={collapsed ? item.label : undefined} className={`nav-item ${active === item.slug ? "active" : ""}`} onClick={() => navigate(item)}>
-              <Icon size={17} strokeWidth={1.9}/>{!collapsed && <span>{item.label}</span>}
-              {active === item.slug && <i/>}
-            </button>;
-          })}
-        </section>)}
-      </nav>
-      <div className="sidebar-bottom">
-        <div className="environment"><span className={`status-dot ${apiState === "online" ? "green" : apiState === "offline" ? "red" : "amber"}`}/>{!collapsed && <span>{apiState === "online" ? "API connected" : apiState === "offline" ? "API unavailable" : apiState === "unconfigured" ? "API not configured" : "Checking API"}</span>}</div>
-        {!collapsed && <div className="sidebar-user"><div className="user-avatar">VK</div><div className="user-copy"><strong>Platform administrator</strong><span>Privileged account</span></div><button className="icon-button" aria-label="Admin options"><ChevronDown size={16}/></button></div>}
+      <div className="table-footer">
+        <span>{total ? `${start.toLocaleString("en-KE")}–${end.toLocaleString("en-KE")} of ${total.toLocaleString("en-KE")}` : "0 records"}</span>
+        <div className="pagination">
+          <button type="button" aria-label="Previous page" disabled={offset <= 0 || busy} onClick={() => onPage(Math.max(0, offset - pageSize))}>
+            <ChevronLeft size={17} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="Next page" disabled={offset + pageSize >= total || busy} onClick={() => onPage(offset + pageSize)}>
+            <ChevronRight size={17} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </>
   );
-
-  return <div className="app-shell">
-    <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>{navContent}</aside>
-    {mobileOpen && <div className="mobile-backdrop" onClick={() => setMobileOpen(false)}><div className="mobile-sidebar" onClick={e => e.stopPropagation()}>{navContent}</div></div>}
-    <main className={`main-area ${collapsed ? "expanded" : ""}`}>
-      <header className="topbar">
-        <div className="topbar-left">
-          <button className="icon-button desktop-collapse" onClick={() => setCollapsed(v => !v)} aria-label="Toggle sidebar">{collapsed ? <ChevronRight size={19}/> : <ChevronLeft size={19}/>}</button>
-          <button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open navigation"><Menu size={20}/></button>
-          <div className="breadcrumbs"><span>Platform</span><ChevronRight size={14}/><strong>{current.label}</strong></div>
-        </div>
-        <div className="topbar-actions">
-          <div className={`api-pill ${apiState}`}><span className="status-dot"/>{apiState === "online" ? "Connected" : apiState === "offline" ? "Disconnected" : apiState === "unconfigured" ? "Not connected" : "Checking"}</div>
-          <button className="top-search" onClick={() => setGlobalSearch(true)}><Search size={16}/><span>Search anything</span><kbd><Command size={11}/> K</kbd></button>
-          <button className="icon-button notification-button" aria-label="Notifications"><Bell size={18}/><i/></button>
-          <div className="top-avatar">VK</div>
-        </div>
-      </header>
-      <div className="page-wrap">
-        {active === "dashboard" ? <Dashboard overview={overview} loading={loading} error={error} range={range} setRange={setRange} apiState={apiState}/> : <ResourcePage item={current} records={records} loading={loading} error={error} apiConfigured={API_READY}/>}
-        <footer className="page-footer"><span>© {new Date().getFullYear()} PesaGuard</span><span>Platform administration <b>•</b> Restricted access</span></footer>
-      </div>
-    </main>
-    {globalSearch && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setGlobalSearch(false); }}>
-      <div className="command-modal"><div className="command-input"><Search size={19}/><input autoFocus placeholder="Search admin pages..." value={search} onChange={e => setSearch(e.target.value)} /><kbd>ESC</kbd><button className="icon-button" onClick={() => setGlobalSearch(false)}><X size={17}/></button></div>
-        <div className="command-results">{allItems.filter(item => item.label.toLowerCase().includes(search.toLowerCase())).slice(0,12).map(item => {
-          const Icon = item.icon; return <button key={item.slug} onClick={() => { navigate(item); setGlobalSearch(false); }}><Icon size={17}/><span>{item.label}</span><ArrowUpRight size={15}/></button>;
-        })}{allItems.filter(item => item.label.toLowerCase().includes(search.toLowerCase())).length === 0 && <p>No matching admin pages.</p>}</div>
-        <div className="command-hint">Navigate across the PesaGuard administration workspace</div>
-      </div>
-    </div>}
-  </div>;
 }
 
-function Dashboard({ overview, loading, error, range, setRange, apiState }: {
-  overview: RecordRow | null; loading: boolean; error: string; range: string;
-  setRange: (value: string) => void; apiState: string;
+function ListWorkspace({
+  page,
+  token,
+  isDevelopmentPreview,
+  searchTarget,
+  refreshKey,
+  onOpenOrganization,
+  fixedStatus = "",
+  title,
+}: {
+  page: ListPageKey;
+  token: string;
+  isDevelopmentPreview: boolean;
+  searchTarget: { query: string; nonce: number } | null;
+  refreshKey: number;
+  onOpenOrganization: (id: string) => void;
+  fixedStatus?: string;
+  title?: string;
 }) {
-  const metrics = [
-    { label: "Organizations", key: "organizations_total", icon: Building2 },
-    { label: "Registered users", key: "users_total", icon: Users },
-    { label: "Transactions", key: "transactions_total", icon: ArrowLeftRight },
-    { label: "Open risk cases", key: "open_risk_cases", icon: ShieldAlert },
-  ];
-  const value = (key: string) => {
-    const v = overview?.[key]; return typeof v === "number" ? v.toLocaleString() : "—";
+  const config = listPages[page]!;
+  const [formSearch, setFormSearch] = useState("");
+  const [formStatus, setFormStatus] = useState(fixedStatus);
+  const [formTenant, setFormTenant] = useState("");
+  const [formSeverity, setFormSeverity] = useState("");
+  const [filters, setFilters] = useState({ search: "", status: fixedStatus, tenant: "", severity: "" });
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<PageState<PageResult<Record<string, unknown>>>>({ kind: "loading" });
+
+  const url = useMemo(
+    () => queryForList(page, filters.search, filters.status, filters.tenant, filters.severity, offset),
+    [page, filters, offset],
+  );
+
+  useEffect(() => {
+    if (isDevelopmentPreview) {
+      setResult({
+        kind: "ready",
+        data: createAdminDevelopmentPreviewPage(page, filters, offset),
+      });
+      return;
+    }
+    const controller = new AbortController();
+    setResult({ kind: "loading" });
+    adminRequest<unknown>(url, token, controller.signal)
+      .then(parsePageResult)
+      .then((data) => setResult({ kind: "ready", data }))
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const failure = friendlyError(error);
+        setResult({ kind: "error", ...failure });
+      });
+    return () => controller.abort();
+  }, [filters, isDevelopmentPreview, offset, page, refreshKey, retry, token, url]);
+
+  useEffect(() => {
+    if (!searchTarget) return;
+    setFormSearch(searchTarget.query);
+    setFilters((current) => ({ ...current, search: searchTarget.query }));
+    setOffset(0);
+  }, [searchTarget]);
+
+  const applyFilters = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFilters({ search: formSearch, status: formStatus, tenant: formTenant, severity: formSeverity });
+    setOffset(0);
   };
-  return <div className="page-content">
-    <div className="page-heading">
-      <div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Good afternoon</h1><p>Your PesaGuard platform command center.</p></div>
-      <div className="heading-actions"><span className="updated-label"><Clock3 size={14}/> Live data only</span><button className="button-secondary" onClick={() => window.location.reload()}><RefreshCw size={15}/> Refresh</button></div>
-    </div>
-    {error && <div className="notice warning"><AlertCircle size={17}/><span>{error} The interface will not substitute sample metrics for live platform data.</span></div>}
-    {!API_READY && <div className="notice info"><Activity size={17}/><span>Connect the admin API to populate this workspace. No synthetic tenant, transaction or infrastructure figures are displayed.</span></div>}
-    <div className="metric-grid">
-      {metrics.map(metric => { const Icon = metric.icon; return <div className="metric-card" key={metric.key}><div className="metric-top"><span>{metric.label}</span><span className="metric-icon"><Icon size={18}/></span></div><div className="metric-value">{loading ? "…" : value(metric.key)}</div><div className="metric-foot">Platform-wide total <span>API sourced</span></div></div>; })}
-    </div>
-    <div className="section-grid">
-      <section className="panel activity-panel">
-        <div className="panel-heading"><div><h2>Operational activity</h2><p>Recent platform events</p></div><select value={range} onChange={e => setRange(e.target.value)}><option>24 hours</option><option>7 days</option><option>30 days</option></select></div>
-        <div className="empty-chart"><div className="empty-chart-icon"><ChartLineIcon/></div><strong>Waiting for live operational data</strong><span>Connect the admin overview endpoint to display transaction, reconciliation and risk trends.</span></div>
+  const items = result.kind === "ready" ? result.data.items : [];
+  const total = result.kind === "ready" ? result.data.total : 0;
+  const message = result.kind === "error" ? result.message : "";
+
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Platform workspace</p>
+          <h1>{title ?? config.title}</h1>
+          <p>{isDevelopmentPreview
+            ? "Local tenant-app sample records. Filters work against the shared synthetic dataset; changes are not persisted."
+            : config.description}</p>
+        </div>
+        <span className="read-only-label"><ShieldCheck size={14} aria-hidden="true" /> {isDevelopmentPreview ? "Sample data" : "Read-only"}</span>
       </section>
-      <section className="panel health-panel">
-        <div className="panel-heading"><div><h2>Platform health</h2><p>Service connectivity</p></div><span className={`health-badge ${apiState}`}>{apiState === "online" ? "Connected" : apiState === "offline" ? "Unavailable" : "Not configured"}</span></div>
-        <HealthRow icon={Server} label="Admin API" status={apiState}/>
-        <HealthRow icon={Database} label="Database" status="unknown"/>
-        <HealthRow icon={Activity} label="Background workers" status="unknown"/>
-        <HealthRow icon={RefreshCw} label="Message processing" status="unknown"/>
-        <div className="health-note">Component health is shown only when verified by backend health checks.</div>
+      <section className="panel table-panel">
+        <form className="filter-bar" onSubmit={applyFilters}>
+          {page !== "activity" ? (
+            <label className="filter-field filter-field--search">
+              <span>{config.searchLabel}</span>
+              <span className="filter-input-wrap"><Search size={16} aria-hidden="true" /><input value={formSearch} onChange={(event) => setFormSearch(event.target.value)} maxLength={120} /></span>
+            </label>
+          ) : null}
+          {config.statusLabel && !fixedStatus ? (
+            <label className="filter-field">
+              <span>{config.statusLabel}</span>
+              {page === "risk" ? (
+                <select value={formStatus} onChange={(event) => setFormStatus(event.target.value)}>
+                  <option value="">All levels</option><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option>
+                </select>
+              ) : page === "exceptions" ? (
+                <select value={formStatus} onChange={(event) => setFormStatus(event.target.value)}>
+                  <option value="">All statuses</option><option value="needs_review">Needs review</option><option value="reviewed">Reviewed</option><option value="resolved">Resolved</option><option value="escalated">Escalated</option>
+                </select>
+              ) : (
+                <input value={formStatus} onChange={(event) => setFormStatus(event.target.value)} maxLength={32} placeholder="All statuses" />
+              )}
+            </label>
+          ) : null}
+          {(page === "transactions" || page === "reconciliation" || page === "exceptions" || page === "risk" || page === "ingestion") && (
+            <label className="filter-field">
+              <span>Tenant ID</span>
+              <input value={formTenant} onChange={(event) => setFormTenant(event.target.value)} maxLength={128} />
+            </label>
+          )}
+          {page === "exceptions" && (
+            <label className="filter-field">
+              <span>Severity</span>
+              <select value={formSeverity} onChange={(event) => setFormSeverity(event.target.value)}>
+                <option value="">All severities</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="info">Info</option>
+              </select>
+            </label>
+          )}
+          <button type="submit" className="button button--primary filter-submit"><Search size={15} aria-hidden="true" /> Apply filters</button>
+          <span className="records-count">{result.kind === "ready" ? `${total.toLocaleString("en-KE")} records` : " "}</span>
+        </form>
+        {result.kind === "error" ? (
+          <StateMessage title="Records could not be loaded" message={message} onRetry={() => setRetry((value) => value + 1)} />
+        ) : (
+          <DataTable
+            page={page}
+            rows={items}
+            total={total}
+            offset={offset}
+            busy={result.kind === "loading"}
+            onPage={setOffset}
+            onOpenOrganization={onOpenOrganization}
+          />
+        )}
       </section>
-    </div>
-    <div className="section-grid lower-grid">
-      <section className="panel"><div className="panel-heading"><div><h2>Priority attention</h2><p>Items requiring administrator action</p></div></div><EmptyState title="No verified alert feed" text="Connect the global alerts endpoint to see active incidents and risk alerts."/></section>
-      <section className="panel"><div className="panel-heading"><div><h2>Latest activity</h2><p>Cross-platform audit trail</p></div></div><EmptyState title="No activity feed connected" text="Recent administrator and tenant events will appear here when the audit API is connected."/></section>
-    </div>
-  </div>;
+    </>
+  );
 }
 
-function ChartLineIcon() { return <Activity size={22}/>; }
-function HealthRow({ icon: Icon, label, status }: { icon: typeof Server; label: string; status: string }) {
-  const good = status === "online";
-  return <div className="health-row"><span className="health-icon"><Icon size={16}/></span><span>{label}</span><span className={`health-state ${good ? "good" : status === "offline" ? "bad" : "unknown"}`}>{good ? "Operational" : status === "offline" ? "Unavailable" : "Not verified"}</span></div>;
-}
-function EmptyState({ title, text }: { title: string; text: string }) {
-  return <div className="empty-state"><div className="empty-state-mark"><Activity size={19}/></div><strong>{title}</strong><span>{text}</span></div>;
-}
-function ResourcePage({ item, records, loading, error, apiConfigured }: {
-  item: NavItem; records: RecordRow[]; loading: boolean; error: string; apiConfigured: boolean;
+function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview }: {
+  token: string;
+  organizationId: string;
+  isDevelopmentPreview: boolean;
 }) {
-  const Icon = item.icon;
-  const columns = records.length ? Object.keys(records[0]).slice(0,5) : [];
-  return <div className="page-content">
-    <div className="page-heading"><div><div className="eyebrow">PESAGUARD ADMINISTRATION</div><h1>{item.label}</h1><p>{item.description}. Manage and monitor this area of the platform.</p></div><div className="heading-actions"><button className="button-secondary" onClick={() => window.location.reload()}><RefreshCw size={15}/> Refresh</button></div></div>
-    {error && <div className="notice warning"><AlertCircle size={17}/><span>{error}</span></div>}
-    <div className="resource-toolbar"><div className="resource-search"><Search size={16}/><input placeholder={`Search ${item.label.toLowerCase()}...`}/></div><button className="button-secondary"><span>Filters</span><ChevronDown size={15}/></button><button className="button-primary" disabled><span>+ New action</span></button></div>
-    <section className="panel resource-panel">
-      <div className="resource-intro"><div className="resource-icon"><Icon size={20}/></div><div><h2>{item.label}</h2><p>Records are scoped by backend authorization and platform permissions.</p></div><span className="record-count">{records.length} records</span></div>
-      {!apiConfigured ? <EmptyState title="Admin API not configured" text="Set VITE_ADMIN_API_BASE_URL and connect the corresponding protected admin endpoint to load real records."/> :
-       loading ? <div className="loading-state">Loading records…</div> :
-       records.length === 0 ? <EmptyState title="No records returned" text="The endpoint returned no records, or this resource has not been connected yet. No sample records are inserted."/> :
-       <div className="table-scroll"><table><thead><tr>{columns.map(column => <th key={column}>{titleCase(column)}</th>)}</tr></thead><tbody>{records.map((record,index) => <tr key={String(record.id ?? index)}>{columns.map(column => <td key={column}>{String(record[column] ?? "—")}</td>)}</tr>)}</tbody></table></div>}
-    </section>
-    <div className="resource-footnote"><CheckCircle2 size={15}/> Read-only data view until the matching protected admin action is implemented and authorized.</div>
-  </div>;
+  const [result, setResult] = useState<PageState<Record<string, unknown>>>({ kind: "loading" });
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (isDevelopmentPreview) {
+      const sample = createAdminDevelopmentPreviewOrganization(organizationId);
+      setResult(sample
+        ? { kind: "ready", data: sample }
+        : { kind: "error", message: "This sample organization does not exist.", status: 404 });
+      return;
+    }
+    const controller = new AbortController();
+    setResult({ kind: "loading" });
+    adminRequest<unknown>(`/api/v1/admin/organizations/${encodeURIComponent(organizationId)}`, token, controller.signal)
+      .then((data) => {
+        if (!isRecord(data) || typeof data.id !== "string" || !isRecord(data.activity)) {
+          throw new Error("The API returned an invalid organization response.");
+        }
+        setResult({ kind: "ready", data });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setResult({ kind: "error", ...friendlyError(error) });
+      });
+    return () => controller.abort();
+  }, [isDevelopmentPreview, organizationId, retry, token]);
+
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Tenant management / organization</p>
+          <h1>{result.kind === "ready" ? String(result.data.name) : "Organization details"}</h1>
+          <p>{isDevelopmentPreview
+            ? "Local sample activity for the tenant app developer preview."
+            : "Organization-level activity is scoped using its persisted tenant identifier."}</p>
+        </div>
+        {result.kind === "ready" && <StatusBadge value={result.data.status} />}
+      </section>
+      {result.kind === "loading" && <LoadingState />}
+      {result.kind === "error" && <StateMessage title="Organization details unavailable" message={result.message} onRetry={() => setRetry((value) => value + 1)} />}
+      {result.kind === "ready" && (
+        <>
+          <section className="detail-grid">
+            <DetailValue label="Organization ID" value={result.data.id} />
+            <DetailValue label="Tenant ID" value={result.data.tenant_id} />
+            <DetailValue label="Slug" value={result.data.slug} />
+            <DetailValue label="Onboarding method" value={formatStatus(result.data.onboarding_method)} />
+            <DetailValue label="Registered" value={formatTimestamp(result.data.created_at)} />
+            <DetailValue label="Last updated" value={formatTimestamp(result.data.updated_at)} />
+          </section>
+          <section className="metric-grid metric-grid--detail">
+            {Object.entries(isRecord(result.data.activity) ? result.data.activity : {}).map(([label, count]) => (
+              <div className="metric-card metric-card--static" key={label}>
+                <span className="metric-card__icon"><Activity size={17} aria-hidden="true" /></span>
+                <span className="metric-card__value">{Number(count).toLocaleString("en-KE")}</span>
+                <span className="metric-card__label">{formatStatus(label)}</span>
+                <span className="metric-card__hint">{isDevelopmentPreview ? "Synthetic tenant-app sample records" : "Persisted records in this tenant"}</span>
+              </div>
+            ))}
+          </section>
+          <OrganizationActions key={`${organizationId}-${result.data.status}`} token={token} organizationId={organizationId}
+            status={String(result.data.status)} disabled={isDevelopmentPreview} onChanged={() => setRetry((value) => value + 1)} />
+        </>
+      )}
+    </>
+  );
 }
 
-export default App;
+function DetailValue({ label, value }: { label: string; value: unknown }) {
+  return <div className="detail-value"><span>{label}</span><strong>{String(value ?? "—")}</strong></div>;
+}
+
+function ServicesPage({
+  result,
+  isDevelopmentPreview,
+  onRetry,
+}: {
+  result: PageState<ServiceHealth>;
+  isDevelopmentPreview: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Integrations & infrastructure</p>
+          <h1>Service health</h1>
+          <p>{isDevelopmentPreview
+            ? "No live dependency probe is run in developer preview; service health remains unknown."
+            : "Dependency status from the API readiness probe. A missing or stale report is shown as unknown, never healthy."}</p>
+        </div>
+        <span className="read-only-label"><HeartPulse size={14} aria-hidden="true" /> {isDevelopmentPreview ? "Not checked" : "Live check"}</span>
+      </section>
+      <section className="panel service-panel">
+        {result.kind === "loading" && <LoadingState label="Checking API dependencies…" />}
+        {result.kind === "error" && <StateMessage title="Service health is unknown" message={result.message} onRetry={onRetry} />}
+        {result.kind === "ready" && (
+          <>
+            <div className={`health-banner health-banner--${statusTone(result.data.status)}`}>
+              <div className="health-banner__icon"><HeartPulse size={23} aria-hidden="true" /></div>
+              <div><p className="eyebrow">{isDevelopmentPreview ? "Developer preview" : "API readiness"}</p><h2>{healthLabel(result.data.status)}</h2><p>{isDevelopmentPreview ? "No live health probe was run." : <>Reported state: <strong>{formatStatus(result.data.status)}</strong></>}</p></div>
+              {!isDevelopmentPreview && (
+                <button type="button" className="button button--secondary" onClick={onRetry}><RefreshCw size={15} aria-hidden="true" /> Refresh check</button>
+              )}
+            </div>
+            <h3 className="subheading">Reported dependencies</h3>
+            <ServiceChecks health={result.data} />
+            <p className="transparency-note transparency-note--plain">
+              This endpoint does not expose database size, worker heartbeats, queue depth, service-to-service latency, or backup verification. Those are not reported as healthy here.
+            </p>
+          </>
+        )}
+      </section>
+    </>
+  );
+}
+
+function HeaderSearch({
+  token,
+  isDevelopmentPreview,
+  onOpenOrganization,
+  onSearchResult,
+}: {
+  token: string;
+  isDevelopmentPreview: boolean;
+  onOpenOrganization: (id: string) => void;
+  onSearchResult: (page: ListPageKey, query: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [groups, setGroups] = useState<SearchGroup[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [recent, setRecent] = useState<string[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const searchResults = groups.flatMap((group) => group.items.map((item) => ({ ...item, type: group.type })));
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setOpen(true);
+        window.setTimeout(() => inputRef.current?.focus(), 0);
+      }
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, []);
+
+  useEffect(() => {
+    const normalized = query.trim();
+    if (normalized.length < 2) {
+      setGroups([]);
+      setError("");
+      setLoading(false);
+      return;
+    }
+    if (isDevelopmentPreview) {
+      setGroups(searchAdminDevelopmentPreview(normalized));
+      setError("");
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
+      adminRequest<unknown>(`/api/v1/admin/search?q=${encodeURIComponent(normalized)}`, token, controller.signal)
+        .then((payload) => {
+          if (!isRecord(payload) || !Array.isArray(payload.groups)) throw new Error("The search API returned an invalid response.");
+          const parsed = payload.groups.filter(isRecord).map((group) => ({
+            type: typeof group.type === "string" ? group.type : "records",
+            items: Array.isArray(group.items)
+              ? group.items.filter(isRecord).filter((item) => typeof item.id === "string" && typeof item.title === "string")
+                  .map((item) => ({ id: String(item.id), title: String(item.title), subtitle: String(item.subtitle ?? "") }))
+              : [],
+          }));
+          setGroups(parsed);
+        })
+        .catch((failure: unknown) => {
+          if (controller.signal.aborted) return;
+          setError(friendlyError(failure).message);
+          setGroups([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isDevelopmentPreview, query, token]);
+
+  const choose = (item: { id: string; title: string; type: string }) => {
+    setRecent((previous) => [query.trim(), ...previous.filter((value) => value !== query.trim())].slice(0, 5));
+    if (item.type === "organizations") onOpenOrganization(item.id);
+    else if (item.type === "transactions") {
+      onSearchResult("transactions", item.title);
+    } else {
+      onSearchResult("exceptions", item.title);
+    }
+    setOpen(false);
+    setQuery("");
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" && searchResults.length) {
+      event.preventDefault();
+      setActiveIndex((value) => (value + 1) % searchResults.length);
+    } else if (event.key === "ArrowUp" && searchResults.length) {
+      event.preventDefault();
+      setActiveIndex((value) => (value - 1 + searchResults.length) % searchResults.length);
+    } else if (event.key === "Enter" && searchResults[activeIndex]) {
+      event.preventDefault();
+      choose(searchResults[activeIndex]);
+    }
+  };
+
+  return (
+    <div className="global-search">
+      <label className="global-search__control">
+        <Search size={17} aria-hidden="true" />
+        <span className="visually-hidden">Search organizations, transaction references, or exceptions</span>
+        <input
+          ref={inputRef}
+          value={query}
+          placeholder="Search platform records"
+          onFocus={() => setOpen(true)}
+          onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setOpen(true); }}
+          onKeyDown={onKeyDown}
+          aria-expanded={open}
+          aria-controls="global-search-results"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+        />
+        <kbd><Command size={11} aria-hidden="true" /> K</kbd>
+      </label>
+      {open && (
+        <>
+          <button className="search-dismiss" aria-label="Close search" type="button" onClick={() => setOpen(false)} />
+          <div className="search-popover" id="global-search-results" role="listbox" aria-label="Global search results">
+            {loading && <div className="search-hint"><span className="spinner spinner--small" /> Searching authorized records…</div>}
+            {error && <div className="search-hint search-hint--error">{error}</div>}
+            {!loading && !error && query.trim().length < 2 && (
+              <div className="search-hint">
+                <span>Search organizations, transaction references, and exceptions.</span>
+                {recent.length > 0 && <div className="recent-searches"><strong>Recent</strong>{recent.map((item) => <button key={item} type="button" onClick={() => setQuery(item)}>{item}</button>)}</div>}
+              </div>
+            )}
+            {!loading && !error && query.trim().length >= 2 && searchResults.length === 0 && (
+              <div className="search-hint">No matching records.</div>
+            )}
+            {groups.map((group) => group.items.length > 0 && (
+              <div className="search-group" key={group.type}>
+                <span className="search-group__title">{formatStatus(group.type)}</span>
+                {group.items.map((item) => {
+                  const index = searchResults.findIndex((result) => result.id === item.id && result.type === group.type);
+                  return (
+                    <button className={`search-result${activeIndex === index ? " search-result--active" : ""}`} type="button" role="option" aria-selected={activeIndex === index} key={`${group.type}-${item.id}`} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose({ ...item, type: group.type })}>
+                      <span className="search-result__icon"><FileSearch size={16} aria-hidden="true" /></span>
+                      <span><strong>{item.title}</strong><small>{item.subtitle}</small></span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function GlobalHealthIndicator({ result, onOpen }: { result: PageState<ServiceHealth>; onOpen: () => void }) {
+  const status = result.kind === "ready" ? result.data.status : "unknown";
+  return (
+    <button className="health-indicator" type="button" onClick={onOpen} aria-label={`Platform status: ${healthLabel(status)}. Open service health.`}>
+      <span className={`pulse-dot pulse-dot--${statusTone(status)}`} />
+      <span>{result.kind === "loading" ? "Checking status" : healthLabel(status)}</span>
+      <ChevronDown size={14} aria-hidden="true" />
+    </button>
+  );
+}
+
+export default function App() {
+  const auth = useAdminSession();
+  const { notifyError } = useToast();
+  const firstRoute = useRef(routeFromPath(window.location.pathname));
+  const [page, setPage] = useState<AdminPage | "organization-detail">(firstRoute.current.page);
+  const [emailTemplateKey, setEmailTemplateKey] = useState(firstRoute.current.emailTemplateKey ?? "");
+  const [organizationId, setOrganizationId] = useState(firstRoute.current.organizationId ?? "");
+  const [expandedSection, setExpandedSection] = useState(() => {
+    const activePage = firstRoute.current.page;
+    return navigation.find((section) => section.items.some((item) => item.page === activePage))?.title ?? "Dashboard";
+  });
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [overview, setOverview] = useState<PageState<Overview>>({ kind: "loading" });
+  const [activity, setActivity] = useState<PageState<PageResult<Record<string, unknown>>>>({ kind: "loading" });
+  const [services, setServices] = useState<PageState<ServiceHealth>>({ kind: "loading" });
+  const [refresh, setRefresh] = useState(0);
+  const [clock, setClock] = useState("");
+  const [listSearch, setListSearch] = useState<{ page: ListPageKey; query: string; nonce: number } | null>(null);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const mobileSidebar = useRef<HTMLElement>(null);
+
+  const closeMobileSidebar = useCallback(() => {
+    setMobileSidebarOpen(false);
+    mobileMenuButton.current?.focus();
+  }, []);
+
+  const signOut = useCallback(async () => {
+    const failure = await auth.signOut();
+    if (failure) notifyError(`Sign-out could not be confirmed. ${failure}`);
+  }, [auth.signOut, notifyError]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const route = routeFromPath(window.location.pathname);
+      setPage(route.page);
+      setEmailTemplateKey(route.emailTemplateKey ?? "");
+      setOrganizationId(route.organizationId ?? "");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    const activePage = page === "organization-detail" ? "organizations" : page;
+    const activeSection = navigation.find((section) => section.items.some((item) => item.page === activePage));
+    if (activeSection) setExpandedSection(activeSection.title);
+  }, [page]);
+
+  const navigate = useCallback((next: AdminPage) => {
+    window.history.pushState({}, "", pagePaths[next]);
+    setPage(next);
+    setEmailTemplateKey("");
+    setOrganizationId("");
+    setMobileSidebarOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const openEmailTemplatePreview = useCallback((templateKey: string) => {
+    window.history.pushState({}, "", emailTemplatePreviewPath(templateKey));
+    setPage("email-template-previews");
+    setEmailTemplateKey(templateKey);
+    setOrganizationId("");
+    setMobileSidebarOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const openEmailTemplateGallery = useCallback(() => {
+    window.history.pushState({}, "", pagePaths["email-template-previews"]);
+    setPage("email-template-previews");
+    setEmailTemplateKey("");
+    setOrganizationId("");
+    setMobileSidebarOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const openOrganization = useCallback((id: string) => {
+    setOrganizationId(id);
+    setPage("organization-detail");
+    window.history.pushState({}, "", `/organizations/${encodeURIComponent(id)}`);
+    setMobileSidebarOpen(false);
+  }, []);
+
+  const searchList = useCallback((listPage: ListPageKey, query: string) => {
+    setListSearch({ page: listPage, query, nonce: Date.now() });
+    navigate(listPage);
+  }, [navigate]);
+
+  const loadOverview = useCallback(async (token: string) => {
+    setOverview((current) => current.kind === "ready" ? current : { kind: "loading" });
+    try {
+      const raw = await adminRequest<unknown>("/api/v1/admin/overview", token);
+      setOverview({ kind: "ready", data: parseOverview(raw) });
+    } catch (error) {
+      setOverview({ kind: "error", ...friendlyError(error) });
+    }
+  }, []);
+
+  const loadActivity = useCallback(async (token: string) => {
+    setActivity((current) => current.kind === "ready" ? current : { kind: "loading" });
+    try {
+      const raw = await adminRequest<unknown>("/api/v1/admin/activity?limit=8", token);
+      setActivity({ kind: "ready", data: parsePageResult(raw) });
+    } catch (error) {
+      setActivity({ kind: "error", ...friendlyError(error) });
+    }
+  }, []);
+
+  const loadServices = useCallback(async (token: string) => {
+    setServices((current) => current.kind === "ready" ? current : { kind: "loading" });
+    try {
+      const raw = await adminRequest<unknown>("/api/v1/admin/services", token);
+      setServices({ kind: "ready", data: parseHealth(raw) });
+      setClock(new Date().toISOString());
+    } catch (error) {
+      setServices({ kind: "error", ...friendlyError(error) });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (auth.state !== "signed-in" || !auth.session || auth.isDevelopmentPreview) return;
+    void loadServices(auth.session.accessToken);
+  }, [auth.state, auth.session, auth.isDevelopmentPreview, loadServices, refresh]);
+
+  useEffect(() => {
+    if (auth.state !== "signed-in" || !auth.session) return;
+    const token = auth.session.accessToken;
+    if (auth.isDevelopmentPreview) {
+      setServices({ kind: "ready", data: { status: "unknown" } });
+      if (page === "overview") {
+        setOverview({ kind: "ready", data: createAdminDevelopmentPreviewOverview() });
+        setActivity({ kind: "ready", data: createAdminDevelopmentPreviewActivity() });
+      } else if (page === "activity") {
+        setActivity({ kind: "ready", data: createAdminDevelopmentPreviewActivity() });
+      }
+      return;
+    }
+    if (page === "overview") {
+      void loadOverview(token);
+      void loadActivity(token);
+    } else if (page === "activity") {
+      void loadActivity(token);
+    }
+  }, [auth.isDevelopmentPreview, auth.session, auth.state, loadActivity, loadOverview, loadServices, page, refresh]);
+
+  useEffect(() => {
+    if (auth.state !== "signed-in" || !auth.session || !["overview", "activity", "services"].includes(page)) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      setRefresh((value) => value + 1);
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [auth.session, auth.state, page]);
+
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem("pesaguard-admin-sidebar-collapsed") === "true");
+    } catch {
+      setCollapsed(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("pesaguard-admin-sidebar-collapsed", String(collapsed));
+    } catch {
+      // The preference remains active for the current page view.
+    }
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const oldOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMobileSidebar();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...(mobileSidebar.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])]
+        .filter((element) => element.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (!mobileSidebar.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    mobileSidebar.current?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = oldOverflow;
+    };
+  }, [closeMobileSidebar, mobileSidebarOpen]);
+
+  if (auth.state !== "signed-in" || !auth.session) {
+    return <SignInScreen state={auth.state === "signed-in" ? "checking" : auth.state} errorMessage={auth.errorMessage} onRetry={() => void auth.restore()} />;
+  }
+
+  const session = auth.session;
+  const currentPage = page === "organization-detail" ? "organizations" : page;
+  const listPage = ["organizations", "transactions", "reconciliation", "exceptions", "risk", "ingestion", "activity"].includes(page)
+    ? page as ListPageKey
+    : null;
+
+  const renderWorkspace = () => {
+    if (page === "transactions" || page === "transactions-c2b" || page === "transactions-b2c" || page === "transactions-b2b" || page === "transactions-stk" || page === "transactions-failed" || page === "transactions-reversals") return <TransactionManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} />;
+    if (page === "users" || page === "administrators") return <UserManagement key={page} token={session.accessToken} refreshKey={refresh} currentUserId={session.identity.id} administrators={page === "administrators"} />;
+    if (page === "roles") return <RolesPage token={session.accessToken} refreshKey={refresh} />;
+    const tenantViews: Record<string, { status: string; title: string }> = {
+      "active-tenants": { status: "active", title: "Active tenant organizations" },
+      "pending-tenants": { status: "pending", title: "Pending tenant organizations" },
+      "suspended-tenants": { status: "suspended", title: "Suspended tenant organizations" },
+    };
+    if (tenantViews[page]) return <ListWorkspace key={page} page="organizations" token={session.accessToken}
+      fixedStatus={tenantViews[page].status} title={tenantViews[page].title} isDevelopmentPreview={auth.isDevelopmentPreview}
+      searchTarget={null} refreshKey={refresh} onOpenOrganization={openOrganization} />;
+    if (page === "approved-businesses" || page === "rejected-applications" || page === "verification-history") {
+      return <OnboardingApplicationsPage key={page} token={session.accessToken} onNavigate={navigate} refreshKey={refresh}
+        initialStatus={page === "rejected-applications" ? "REJECTED" : ""}
+        statusGroup={page === "approved-businesses" ? "approved" : ""}
+        title={page === "approved-businesses" ? "Approved businesses" : page === "rejected-applications" ? "Rejected applications" : "Verification history"} />;
+    }
+    if (page === "mpesa-connections" || page === "mpesa-credentials" || page === "mpesa-health" || page === "mpesa-callbacks") return <MpesaManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} />;
+    if (page === "performance") return <PerformancePage token={session.accessToken} refreshKey={refresh} isDevelopmentPreview={auth.isDevelopmentPreview} />;
+    if (page === "overview") {
+      return (
+        <OverviewPage
+          overview={overview}
+          activity={activity}
+          services={services}
+          onNavigate={navigate}
+          onRetry={() => setRefresh((value) => value + 1)}
+        />
+      );
+    }
+    if (page === "services") {
+      return (
+        <ServicesPage
+          result={services}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+          onRetry={() => { void loadServices(session.accessToken); }}
+        />
+      );
+    }
+    if (page === "email-studio") {
+      return (
+        <EmailStudio
+          token={session.accessToken}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+        />
+      );
+    }
+    if (page === "email-template-previews") {
+      return (
+        <EmailTemplatePreviewCenter
+          token={session.accessToken}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+          selectedKey={emailTemplateKey}
+          onOpenPreview={openEmailTemplatePreview}
+          onReturnToGallery={openEmailTemplateGallery}
+        />
+      );
+    }
+    if (page === "notification-outcomes") {
+      return (
+        <NotificationOutcomes
+          token={session.accessToken}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+        />
+      );
+    }
+    if (page === "contact-inbox") {
+      return (
+        <PublicContactInbox
+          token={session.accessToken}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+          refreshKey={refresh}
+        />
+      );
+    }
+    if (page === "organization-detail") {
+      return (
+        <OrganizationDetailPage
+          token={session.accessToken}
+          organizationId={organizationId}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+        />
+      );
+    }
+    if (page === "onboarding") {
+      return (
+        <OnboardingApplicationsPage
+          token={session.accessToken}
+          onNavigate={navigate}
+          refreshKey={refresh}
+        />
+      );
+    }
+    if (page === "onboarding-overview") {
+      return (
+        <AccessRequestsOverviewPage
+          token={session.accessToken}
+          onNavigate={navigate}
+          refreshKey={refresh}
+        />
+      );
+    }
+    if (page === "onboarding-invitations") {
+      return (
+        <OnboardingInvitationsPage
+          token={session.accessToken}
+          onNavigate={navigate}
+        />
+      );
+    }
+    if (page === "onboarding-evidence") {
+      return (
+        <OnboardingReviewsPage
+          token={session.accessToken}
+          onNavigate={navigate}
+          refreshKey={refresh}
+        />
+      );
+    }
+    if (page === "assisted-requests" || page === "assisted-onboarding") {
+      return (
+        <AssistedRequestsPage
+          token={session.accessToken}
+          onNavigate={navigate}
+          refreshKey={refresh}
+          initialRequestType={page === "assisted-onboarding" ? "assisted_onboarding" : ""}
+        />
+      );
+    }
+    if (listPage) {
+      return (
+        <ListWorkspace
+          key={listPage}
+          page={listPage}
+          token={session.accessToken}
+          isDevelopmentPreview={auth.isDevelopmentPreview}
+          searchTarget={listSearch?.page === listPage ? listSearch : null}
+          refreshKey={refresh}
+          onOpenOrganization={openOrganization}
+        />
+      );
+    }
+    return null;
+  };
+
+  return (
+    <div className={`admin-shell${collapsed ? " admin-shell--collapsed" : ""}`}>
+      <aside
+        ref={mobileSidebar}
+        id="admin-sidebar"
+        className={`sidebar${mobileSidebarOpen ? " sidebar--mobile-open" : ""}`}
+        aria-label="Platform administration"
+        role={mobileSidebarOpen ? "dialog" : undefined}
+        aria-modal={mobileSidebarOpen || undefined}
+      >
+        <div className="sidebar-brand">
+          <a href="/" className="brand-lockup" aria-label="PesaGuard Platform Control Centre" onClick={(event) => { event.preventDefault(); navigate("overview"); }}>
+            <span className="brand-mark" aria-hidden="true"><img src="/pesaguard-brand-mark.svg" alt="" /></span>
+            {!collapsed && <span className="brand-copy"><span className="brand-word"><span className="brand-word__pesa">Pesa</span><span className="brand-word__guard">Guard</span></span><small>Platform Control Centre</small></span>}
+          </a>
+          <button className="mobile-sidebar-close icon-button" type="button" aria-label="Close navigation" onClick={closeMobileSidebar}>
+            <X size={18} aria-hidden="true" />
+          </button>
+          <button className="collapse-button" type="button" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setCollapsed((value) => !value)}>
+            {collapsed ? <ChevronRight size={17} aria-hidden="true" /> : <ChevronLeft size={17} aria-hidden="true" />}
+          </button>
+        </div>
+        <div className="sidebar-environment"><span className="environment-dot" />{!collapsed && <span>{auth.isDevelopmentPreview ? "Developer preview" : import.meta.env.DEV ? "Local API console" : "API console"}</span>}</div>
+        <nav className="sidebar-nav" aria-label="Main navigation">
+          {navigation.map((section, index) => {
+            const sectionId = `sidebar-section-${index}`;
+            const expanded = !collapsed && expandedSection === section.title;
+            const SectionIcon = section.icon;
+            return (
+              <section className="nav-section" key={section.title}>
+                <button
+                  type="button"
+                  className="nav-section-toggle"
+                  aria-expanded={expanded}
+                  aria-controls={sectionId}
+                  title={collapsed ? section.title : undefined}
+                  onClick={() => {
+                    if (collapsed) {
+                      setCollapsed(false);
+                      setExpandedSection(section.title);
+                      return;
+                    }
+                    setExpandedSection((current) => current === section.title ? "" : section.title);
+                  }}
+                >
+                  <SectionIcon size={17} aria-hidden="true" />
+                  {!collapsed && <span className="nav-section-toggle__label">{section.title}</span>}
+                  {!collapsed && <ChevronDown className="nav-section-chevron" size={14} aria-hidden="true" />}
+                </button>
+                <div className="nav-section-items" id={sectionId} hidden={!expanded}>
+                  {section.items.map((item) => {
+                    if (item.href) {
+                      return (
+                        <a
+                          className="nav-item nav-item--external"
+                          href={item.href}
+                          key={item.label}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <span className="nav-item__label">{item.label}</span>
+                        </a>
+                      );
+                    }
+                    if (item.page) {
+                      const itemPage = item.page;
+                      const active = currentPage === itemPage;
+                      return (
+                        <button
+                          className={`nav-item${active ? " nav-item--active" : ""}`}
+                          key={item.label}
+                          type="button"
+                          aria-current={active ? "page" : undefined}
+                          onClick={() => navigate(itemPage)}
+                        >
+                          <span className="nav-item__label">{item.label}</span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        className="nav-item nav-item--unavailable"
+                        key={item.label}
+                        type="button"
+                        disabled
+                        title={`${item.label} is unavailable in the admin console.`}
+                        aria-label={`${item.label}, unavailable`}
+                      >
+                        <span className="nav-item__label">{item.label}</span>
+                        <span className="nav-item__availability">Unavailable</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </nav>
+        <div className="sidebar-footer">
+          {!collapsed && (
+            <div className="sidebar-identity">
+              <span className="avatar">{session.identity.username.slice(0, 1).toUpperCase()}</span>
+              <span className="sidebar-identity__copy"><strong>{session.identity.username}</strong><small>{auth.isDevelopmentPreview ? "Developer preview" : "Platform Administrator"}</small></span>
+            </div>
+          )}
+          <button
+            type="button"
+            className="nav-item nav-item--logout"
+            aria-label="Logout"
+            title={collapsed ? "Logout" : undefined}
+            onClick={() => void signOut()}
+          >
+            <LogOut size={17} aria-hidden="true" />
+            {!collapsed && <span className="nav-item__label">Logout</span>}
+          </button>
+        </div>
+      </aside>
+      {mobileSidebarOpen && <button className="sidebar-backdrop" type="button" aria-label="Close navigation" onClick={closeMobileSidebar} />}
+      <div className="admin-main">
+        <header className="topbar">
+          <div className="topbar__leading">
+            <button ref={mobileMenuButton} type="button" className="icon-button mobile-menu-button" aria-label={mobileSidebarOpen ? "Close navigation" : "Open navigation"} aria-controls="admin-sidebar" aria-expanded={mobileSidebarOpen} onClick={() => mobileSidebarOpen ? closeMobileSidebar() : setMobileSidebarOpen(true)}><Menu size={19} aria-hidden="true" /></button>
+          </div>
+          <div className="topbar__center">
+            <HeaderSearch
+              token={session.accessToken}
+              isDevelopmentPreview={auth.isDevelopmentPreview}
+              onOpenOrganization={openOrganization}
+              onSearchResult={searchList}
+            />
+          </div>
+          <div className="topbar__actions">
+            <GlobalHealthIndicator result={services} onOpen={() => navigate("services")} />
+            <a className="icon-button topbar-help" aria-label="Open documentation" href="https://docs.pesaguard.co.ke" target="_blank" rel="noreferrer"><CircleHelp size={18} aria-hidden="true" /></a>
+            <details className="profile-menu">
+              <summary aria-label="Administrator profile menu">
+                <span className="avatar avatar--small">{session.identity.username.slice(0, 1).toUpperCase()}</span>
+                <span className="profile-menu__name">{session.identity.username}</span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </summary>
+              <div className="profile-menu__panel">
+                <strong>{session.identity.username}</strong>
+                <span>{auth.isDevelopmentPreview ? "Local session" : "Platform Administrator"}</span>
+                <button type="button" onClick={() => void signOut()}><LogOut size={15} aria-hidden="true" /> Sign out</button>
+              </div>
+            </details>
+          </div>
+        </header>
+        <main className={`page-content${page === "overview" ? " page-content--overview" : ""}`} id="main-content">
+          <div className={`page-content__toolbar${page === "overview" ? " page-content__toolbar--hidden" : ""}`}>
+            <a className="skip-link" href="#main-content">Skip to content</a>
+            <span><span className={`pulse-dot pulse-dot--${statusTone(services.kind === "ready" ? services.data.status : "unknown")}`} /> {clock ? `Health checked ${formatTimestamp(clock)}` : "Health not checked"}</span>
+            <button type="button" className="icon-button" aria-label="Refresh current page data" onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={15} aria-hidden="true" /></button>
+          </div>
+          <PageErrorBoundary resetKey={page}>
+            <Suspense fallback={<p role="status">Loading workspace…</p>}>{renderWorkspace()}</Suspense>
+          </PageErrorBoundary>
+          <footer className="page-footer">
+            <span>{auth.isDevelopmentPreview
+              ? "Local tenant-app samples · No API access"
+              : "Data from PesaGuard API · Access controlled server-side"}</span>
+            <span>Session: {session.sessionId.slice(0, 8)}…</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,274 @@
+export const API_BASE_URL = (
+  import.meta.env.VITE_PESAGUARD_API_BASE_URL
+  ?? (import.meta.env.DEV ? "" : "https://api.pesaguard.co.ke")
+).replace(/\/+$/, "");
+
+export const DEVELOPMENT_PREVIEW_ACCESS_TOKEN = "pesaguard-dev-preview";
+export const DEVELOPMENT_PREVIEW_ENABLED = import.meta.env.DEV
+  && import.meta.env.VITE_PESAGUARD_ADMIN_PREVIEW === "true";
+
+export class AdminApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "AdminApiError";
+  }
+}
+
+function rejectDevelopmentPreviewToken(accessToken: string): void {
+  if (import.meta.env.DEV && accessToken === DEVELOPMENT_PREVIEW_ACCESS_TOKEN) {
+    throw new AdminApiError(
+      "Live data and administrative actions require a real platform administrator session.",
+      400,
+    );
+  }
+}
+
+type RestoredAdminSession = {
+  accessToken: string;
+  sessionId: string;
+};
+
+let refreshInFlight: Promise<RestoredAdminSession> | null = null;
+let activeSession: RestoredAdminSession | null = null;
+
+function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
+
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  const payload: unknown = await response.json().catch(() => null);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new AdminApiError("The API returned an invalid response.", response.status);
+  }
+  return payload as Record<string, unknown>;
+}
+
+function errorMessage(payload: Record<string, unknown>): string {
+  const detail = payload.detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && "error" in detail) {
+    const error = (detail as { error?: unknown }).error;
+    if (typeof error === "string") return error.replaceAll("_", " ");
+  }
+  if (typeof payload.error === "string") return payload.error.replaceAll("_", " ");
+  if (payload.error && typeof payload.error === "object" && "code" in payload.error) {
+    const code = (payload.error as { code?: unknown }).code;
+    if (typeof code === "string") return code.replaceAll("_", " ");
+  }
+  return "The request could not be completed.";
+}
+
+export function restoreAdminSession(): Promise<RestoredAdminSession> {
+  if (!refreshInFlight) {
+    refreshInFlight = requestAdminSessionRefresh()
+      .then((session) => {
+        activeSession = session;
+        return session;
+      })
+      .catch((error: unknown) => {
+        activeSession = null;
+        throw error;
+      })
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
+async function requestAdminSessionRefresh(): Promise<RestoredAdminSession> {
+  let response: Response;
+  try {
+    response = await fetch(apiUrl("/api/v1/auth/refresh"), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: "{}",
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch {
+    throw new AdminApiError("The PesaGuard API is currently unreachable.", 0);
+  }
+  const payload = await readJson(response);
+  if (!response.ok) throw new AdminApiError(errorMessage(payload), response.status);
+  const accessToken = typeof payload.access_token === "string" ? payload.access_token : "";
+  const sessionId = typeof payload.session_id === "string" ? payload.session_id : "";
+  if (!accessToken || !sessionId) {
+    throw new AdminApiError("The API did not return a valid session.", 502);
+  }
+  return { accessToken, sessionId };
+}
+
+export async function adminRequest<T>(
+  path: string,
+  accessToken: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  return authorizedRequest<T>(path, accessToken, { signal });
+}
+
+export async function adminMutation<T>(
+  path: string,
+  accessToken: string,
+  payload: unknown,
+  options: {
+    method?: "POST" | "PATCH";
+    idempotencyKey?: string;
+    signal?: AbortSignal;
+  } = {},
+): Promise<T> {
+  const headers = new Headers({
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  });
+  if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
+  return authorizedRequest<T>(path, accessToken, {
+    method: options.method ?? "POST",
+    headers,
+    body: JSON.stringify(payload),
+    signal: options.signal,
+  });
+}
+
+export async function adminDownload(
+  path: string,
+  accessToken: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await authenticatedFetch(path, accessToken, {
+    method: "GET",
+    headers: {
+      Accept: "application/pdf, image/jpeg, image/png",
+    },
+    signal,
+  });
+  if (!response.ok) {
+    const payload = await readJson(response);
+    throw new AdminApiError(errorMessage(payload), response.status);
+  }
+  const contentType = response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+  if (!["application/pdf", "image/jpeg", "image/png"].includes(contentType ?? "")) {
+    throw new AdminApiError("The API returned an unsupported document format.", 502);
+  }
+  const file = await response.blob();
+  if (file.size === 0) {
+    throw new AdminApiError("The API returned an empty document.", 502);
+  }
+  return file;
+}
+
+async function authorizedRequest<T>(
+  path: string,
+  accessToken: string,
+  options: RequestInit,
+): Promise<T> {
+  const response = await authenticatedFetch(path, accessToken, options);
+  const payload = await readJson(response);
+  if (!response.ok) throw new AdminApiError(errorMessage(payload), response.status);
+  return payload as T;
+}
+
+async function authenticatedFetch(
+  path: string,
+  accessToken: string,
+  options: RequestInit,
+  optionsAfterRefresh?: (session: RestoredAdminSession) => RequestInit,
+): Promise<Response> {
+  rejectDevelopmentPreviewToken(accessToken);
+  const send = async (token: string, requestOptions: RequestInit): Promise<Response> => {
+    const headers = new Headers(requestOptions.headers);
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
+    headers.set("Authorization", `Bearer ${token}`);
+    try {
+      return await fetch(apiUrl(path), {
+        ...requestOptions,
+        headers,
+        credentials: "include",
+        cache: "no-store",
+      });
+    } catch (error) {
+      if (requestOptions.signal?.aborted) throw error;
+      throw new AdminApiError("The PesaGuard API is currently unreachable.", 0);
+    }
+  };
+
+  const knownSession = activeSession && activeSession.accessToken !== accessToken
+    ? activeSession
+    : null;
+  const requestToken = knownSession?.accessToken ?? accessToken;
+  const requestOptions = knownSession && optionsAfterRefresh
+    ? optionsAfterRefresh(knownSession)
+    : options;
+  const response = await send(requestToken, requestOptions);
+  if (response.status !== 401) return response;
+
+  const priorSession = activeSession;
+  const refreshed = priorSession && priorSession.accessToken !== requestToken
+    ? priorSession
+    : await restoreAdminSession();
+  if (
+    refreshed.accessToken === requestToken
+    && (!priorSession || refreshed.sessionId === priorSession.sessionId)
+  ) {
+    return response;
+  }
+  return send(
+    refreshed.accessToken,
+    optionsAfterRefresh?.(refreshed) ?? options,
+  );
+}
+
+export async function endAdminSession(
+  accessToken: string,
+  sessionId: string,
+): Promise<void> {
+  rejectDevelopmentPreviewToken(accessToken);
+  const currentSession = activeSession ?? { accessToken, sessionId };
+  const logoutOptions = (session: RestoredAdminSession): RequestInit => ({
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ session_id: session.sessionId }),
+  });
+  const response = await authenticatedFetch(
+    "/api/v1/auth/logout",
+    currentSession.accessToken,
+    logoutOptions(currentSession),
+    logoutOptions,
+  );
+  const payload = await readJson(response);
+  if (!response.ok) throw new AdminApiError(errorMessage(payload), response.status);
+  activeSession = null;
+}
+
+export function googleSignInUrl(): string {
+  return `${apiUrl("/api/v1/auth/google")}?next=%2F`;
+}
+
+export function emailTemplatePreviewPath(templateKey: string): string {
+  return `/communications/email-templates/preview/${encodeURIComponent(templateKey)}`;
+}
+
+export function getEmailTemplatePreviewCatalog(
+  accessToken: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  return adminRequest("/api/v1/admin/email-templates/catalog", accessToken, signal);
+}
+
+export function getEmailTemplatePreview(
+  templateKey: string,
+  accessToken: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  return adminRequest(
+    `/api/v1/admin/email-templates/${encodeURIComponent(templateKey)}/preview`,
+    accessToken,
+    signal,
+  );
+}

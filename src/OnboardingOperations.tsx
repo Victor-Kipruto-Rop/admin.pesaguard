@@ -1,0 +1,2431 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  FileCheck2,
+  RefreshCw,
+  Search,
+  UserPlus,
+} from "lucide-react";
+import { AdminApiError, adminMutation, adminRequest } from "./api";
+import { formatStatus, formatTimestamp } from "./format";
+import { useToast } from "./ToastNotifications";
+import type { AdminPage } from "./types";
+
+type AsyncState<T> =
+  | { kind: "loading" }
+  | { kind: "ready"; data: T }
+  | { kind: "error"; message: string };
+
+type AssistedRequest = {
+  id: string;
+  reference: string;
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  organization_name: string;
+  request_type: string;
+  possible_duplicate: boolean;
+  duplicate_reference: string | null;
+  duplicate_match_reasons: string[];
+  status: string;
+  expires_at?: string | null;
+  expired_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  converted: boolean;
+  requested_role?: string | null;
+  assigned_reviewer?: string | null;
+};
+
+type AssistedRequestDetail = AssistedRequest & {
+  allowed_transitions: string[];
+  customer_visible_update: string | null;
+  details: Record<string, unknown>;
+  notifications: AssistedRequestNotification[];
+  notification_warnings: AssistedRequestNotificationWarning[];
+  case: {
+    id: string;
+    organization_id?: string | null;
+    status: string;
+    invitation_status: string | null;
+    invitation?: {
+      id: string;
+      email: string;
+      role: string;
+      status: string;
+      provider_status: string | null;
+      created_at: string;
+      expires_at: string;
+      accepted_at: string | null;
+      revoked_at: string | null;
+    };
+  } | null;
+  organization: {
+    id: string; name: string; status: string; tenant_id: string;
+    administrators: Array<{ user_id: string; name: string; email: string | null; role: string }>;
+  } | null;
+  events: Array<{ id: string; event_type: string; actor_user_id: string | null; actor_name?: string; from_status?: string | null; to_status?: string | null; created_at: string; details: Record<string, unknown> }>;
+};
+
+type AssistedActivity = {
+  id: string;
+  activity_type: string;
+  contact_method: string;
+  outcome: string;
+  summary: string | null;
+  next_action: string | null;
+  occurred_at: string;
+  follow_up_at: string | null;
+};
+
+type AssistedSession = {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  time_zone: string;
+  session_type: string;
+  status: string;
+  location_or_link: string | null;
+  agenda: string | null;
+  internal_notes: string | null;
+};
+
+type AssistedRequestNotification = {
+  id: string;
+  purpose: string;
+  status: string;
+  outbox_status: string | null;
+  attempt_count: number;
+  max_attempts: number;
+  failure_code: string | null;
+  retryable: boolean;
+};
+
+type AssistedRequestNotificationWarning = {
+  id: string;
+  purpose: string;
+  reason: string;
+  retryable: boolean;
+  created_at: string;
+};
+type AssistedReviewer = { id: string; name: string; email: string };
+type AssistedRequestList = { items: AssistedRequest[]; total: number; status_counts: Record<string, number>; reviewers: AssistedReviewer[] };
+type AccessRequestOverview = {
+  total: number;
+  actionable: number;
+  status_counts: Record<string, number>;
+  recent_requests: Array<Pick<
+    AssistedRequest,
+    "id" | "reference" | "full_name" | "email" | "organization_name" | "request_type" | "status" | "created_at"
+  > & { requested_role: string }>;
+  review_workload: { unassigned: number; reviewers: Array<AssistedReviewer & { open_requests: number }> };
+  recent_activity: Array<{
+    id: string;
+    reference: string;
+    event_type: string;
+    actor_user_id: string | null;
+    actor_name: string;
+    created_at: string;
+  }>;
+};
+type ManagedInvitation = {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  email: string;
+  role: string;
+  status: string;
+  provider_status: string | null;
+  created_by_user_id: string | null;
+  created_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  accepted_by_user_id: string | null;
+  application_reference: string | null;
+};
+
+type OrganizationMatch = {
+  id: string;
+  name: string;
+  status: string;
+  onboarding_method: string;
+};
+
+type Application = {
+  application_reference: string;
+  tenant_id: string;
+  organization_id: string;
+  organization_name: string;
+  method: string;
+  status: string;
+  provisioning_status: string;
+  submitted_at: string | null;
+  created_at: string;
+  information_requests: Array<Record<string, unknown>>;
+  withdrawal: {
+    previous_status: string | null;
+    withdrawn_at: string;
+    actor_user_id: string | null;
+    reason: string | null;
+  } | null;
+};
+
+type ApplicationDetail = {
+  revision: {
+    number: number;
+    status: string;
+    submitted_at: string;
+    profile: Record<string, unknown>;
+    documents: Array<Record<string, unknown>>;
+    agreement_versions: Record<string, string>;
+  } | null;
+  withdrawal: Application["withdrawal"];
+  history: Array<{
+    event_type: string;
+    from_status: string | null;
+    to_status: string | null;
+    actor_user_id: string | null;
+    created_at: string;
+    details: Record<string, unknown>;
+  }>;
+};
+
+type ActivationEmailStatus = {
+  status: string;
+  outbox_status: string | null;
+  attempt_count: number;
+  max_attempts: number;
+  failure_code: string | null;
+  reason: string | null;
+  retryable: boolean;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseActivationEmailStatus(value: unknown): ActivationEmailStatus {
+  if (!isRecord(value) || !isRecord(value.activation_email)) {
+    throw new Error("The provisioning API returned an invalid activation-email status.");
+  }
+  const status = value.activation_email;
+  if (
+    typeof status.status !== "string"
+    || (status.outbox_status !== null && typeof status.outbox_status !== "string")
+    || typeof status.attempt_count !== "number"
+    || typeof status.max_attempts !== "number"
+    || (status.failure_code !== null && typeof status.failure_code !== "string")
+    || (status.reason !== null && typeof status.reason !== "string")
+    || typeof status.retryable !== "boolean"
+  ) {
+    throw new Error("The provisioning API returned an invalid activation-email status.");
+  }
+  return {
+    status: status.status,
+    outbox_status: status.outbox_status,
+    attempt_count: status.attempt_count,
+    max_attempts: status.max_attempts,
+    failure_code: status.failure_code,
+    reason: status.reason,
+    retryable: status.retryable,
+  };
+}
+
+function parseApplicationDetail(value: unknown): ApplicationDetail {
+  if (!isRecord(value) || !isRecord(value.application)) {
+    throw new Error("The application detail API returned an invalid response.");
+  }
+  const revision = value.application.revision;
+  const rawWithdrawal = value.application.withdrawal;
+  const withdrawal = rawWithdrawal === null
+    ? null
+    : isRecord(rawWithdrawal)
+      && (rawWithdrawal.previous_status === null || typeof rawWithdrawal.previous_status === "string")
+      && typeof rawWithdrawal.withdrawn_at === "string"
+      && (rawWithdrawal.actor_user_id === null || typeof rawWithdrawal.actor_user_id === "string")
+      && (rawWithdrawal.reason === null || typeof rawWithdrawal.reason === "string")
+      ? {
+        previous_status: rawWithdrawal.previous_status,
+        withdrawn_at: rawWithdrawal.withdrawn_at,
+        actor_user_id: rawWithdrawal.actor_user_id,
+        reason: rawWithdrawal.reason,
+      }
+      : undefined;
+  const rawHistory = value.application.history;
+  if (!Array.isArray(rawHistory)
+    || !rawHistory.every((event) => isRecord(event)
+      && typeof event.event_type === "string"
+      && (event.from_status === null || typeof event.from_status === "string")
+      && (event.to_status === null || typeof event.to_status === "string")
+      && (event.actor_user_id === null || typeof event.actor_user_id === "string")
+      && typeof event.created_at === "string"
+      && isRecord(event.details))
+    || withdrawal === undefined) {
+    throw new Error("The application history API returned invalid withdrawal details.");
+  }
+  const history = rawHistory as ApplicationDetail["history"];
+  if (revision === null) return { revision: null, withdrawal, history };
+  if (
+    !isRecord(revision)
+    || typeof revision.number !== "number"
+    || typeof revision.status !== "string"
+    || typeof revision.submitted_at !== "string"
+    || !isRecord(revision.profile)
+    || !Array.isArray(revision.documents)
+    || !isRecord(revision.agreement_versions)
+  ) {
+    throw new Error("The application detail API returned an invalid revision.");
+  }
+  return {
+    revision: {
+      number: revision.number,
+      status: revision.status,
+      submitted_at: revision.submitted_at,
+      profile: revision.profile,
+      documents: revision.documents.filter(isRecord),
+      agreement_versions: Object.fromEntries(
+        Object.entries(revision.agreement_versions)
+          .filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      ),
+    },
+    withdrawal,
+    history,
+  };
+}
+
+function formatReviewValue(value: unknown): string {
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (!isRecord(item)) return String(item);
+      return Object.entries(item)
+        .map(([key, nestedValue]) => `${formatStatus(key)}: ${formatReviewValue(nestedValue)}`)
+        .join(" · ");
+    }).join("; ");
+  }
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "object") return "—";
+  return String(value);
+}
+
+function readFailure(error: unknown): string {
+  if (error instanceof AdminApiError) {
+    if (error.status === 401) return "Your administrator session expired. Sign in again, then retry.";
+    if (error.status === 403) return "Your account is not authorized to perform this Operations action.";
+    if (error.status === 0 || error.status >= 500) {
+      return "The API could not confirm this action. Refresh the record to check its current state before retrying.";
+    }
+    return error.message;
+  }
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
+function parseAssistedRequests(value: unknown): AssistedRequestList {
+  if (
+    !isRecord(value)
+    || !Array.isArray(value.items)
+    || typeof value.total !== "number"
+    || !value.items.every((item) => isRecord(item)
+      && typeof item.id === "string"
+      && typeof item.reference === "string"
+      && typeof item.organization_name === "string"
+      && typeof item.status === "string")
+  ) {
+    throw new Error("The access-request API returned an invalid response.");
+  }
+  const counts = isRecord(value.status_counts) ? value.status_counts : {};
+  const reviewers = Array.isArray(value.reviewers) ? value.reviewers.filter((reviewer): reviewer is AssistedReviewer =>
+    isRecord(reviewer) && typeof reviewer.id === "string" && typeof reviewer.name === "string" && typeof reviewer.email === "string") : [];
+  return { items: value.items as AssistedRequest[], total: value.total, status_counts: Object.fromEntries(Object.entries(counts).filter((entry): entry is [string, number] => typeof entry[1] === "number")), reviewers };
+}
+
+function parseAccessRequestOverview(value: unknown): AccessRequestOverview {
+  if (
+    !isRecord(value)
+    || typeof value.total !== "number"
+    || typeof value.actionable !== "number"
+    || !isRecord(value.status_counts)
+    || !Array.isArray(value.recent_requests)
+    || !isRecord(value.review_workload)
+    || typeof value.review_workload.unassigned !== "number"
+    || !Array.isArray(value.review_workload.reviewers)
+    || !Array.isArray(value.recent_activity)
+  ) {
+    throw new Error("The access-request overview API returned an invalid response.");
+  }
+  const recentRequests = value.recent_requests.filter((item): item is AccessRequestOverview["recent_requests"][number] =>
+    isRecord(item)
+    && typeof item.id === "string"
+    && typeof item.reference === "string"
+    && typeof item.full_name === "string"
+    && typeof item.email === "string"
+    && typeof item.organization_name === "string"
+    && typeof item.request_type === "string"
+    && typeof item.status === "string"
+    && typeof item.created_at === "string"
+    && typeof item.requested_role === "string");
+  if (recentRequests.length !== value.recent_requests.length) {
+    throw new Error("The access-request overview returned malformed recent requests.");
+  }
+  const reviewers = value.review_workload.reviewers.filter((reviewer): reviewer is AssistedReviewer & { open_requests: number } =>
+    isRecord(reviewer)
+    && typeof reviewer.id === "string"
+    && typeof reviewer.name === "string"
+    && typeof reviewer.email === "string"
+    && typeof reviewer.open_requests === "number");
+  if (reviewers.length !== value.review_workload.reviewers.length) {
+    throw new Error("The access-request overview returned malformed reviewer workload.");
+  }
+  const recentActivity = value.recent_activity.filter((event): event is AccessRequestOverview["recent_activity"][number] =>
+    isRecord(event)
+    && typeof event.id === "string"
+    && typeof event.reference === "string"
+    && typeof event.event_type === "string"
+    && (event.actor_user_id === null || typeof event.actor_user_id === "string")
+    && typeof event.actor_name === "string"
+    && typeof event.created_at === "string");
+  if (recentActivity.length !== value.recent_activity.length) {
+    throw new Error("The access-request overview returned malformed activity.");
+  }
+  const statusCounts = Object.fromEntries(
+    Object.entries(value.status_counts).filter((entry): entry is [string, number] => typeof entry[1] === "number"),
+  );
+  return {
+    total: value.total,
+    actionable: value.actionable,
+    status_counts: statusCounts,
+    recent_requests: recentRequests,
+    review_workload: { unassigned: value.review_workload.unassigned, reviewers },
+    recent_activity: recentActivity,
+  };
+}
+
+function parseManagedInvitations(value: unknown): { items: ManagedInvitation[]; total: number } {
+  if (
+    !isRecord(value)
+    || !Array.isArray(value.items)
+    || typeof value.total !== "number"
+    || !value.items.every((item) => isRecord(item)
+      && typeof item.id === "string"
+      && typeof item.organization_id === "string"
+      && typeof item.organization_name === "string"
+      && typeof item.email === "string"
+      && typeof item.role === "string"
+      && typeof item.status === "string"
+      && typeof item.created_at === "string"
+      && typeof item.expires_at === "string")
+  ) {
+    throw new Error("The managed-invitation API returned an invalid response.");
+  }
+  return { items: value.items as ManagedInvitation[], total: value.total };
+}
+
+function parseInvitationSummary(value: unknown): Record<string, number> {
+  if (!isRecord(value)) {
+    throw new Error("The invitation summary API returned an invalid response.");
+  }
+  const summary: Record<string, number> = {};
+  for (const [key, count] of Object.entries(value)) {
+    if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
+      throw new Error("The invitation summary API returned invalid totals.");
+    }
+    summary[key] = count;
+  }
+  return summary;
+}
+
+function parseAssistedRequestDetail(value: unknown): AssistedRequestDetail {
+  if (
+    !isRecord(value)
+    || !isRecord(value.request)
+    || !Array.isArray(value.events)
+    || typeof value.request.id !== "string"
+    || !Array.isArray(value.request.allowed_transitions)
+    || !isRecord(value.request.details)
+  ) {
+    throw new Error("The access-request detail API returned an invalid response.");
+  }
+  const rawCase = value.request.case;
+  if (
+    rawCase !== null
+    && (!isRecord(rawCase) || typeof rawCase.id !== "string" || typeof rawCase.status !== "string")
+  ) {
+    throw new Error("The access-request case API returned an invalid response.");
+  }
+  const rawNotifications = value.request.notifications;
+  if (
+    !Array.isArray(rawNotifications)
+    || !rawNotifications.every((notification) => isRecord(notification)
+      && typeof notification.id === "string"
+      && typeof notification.purpose === "string"
+      && typeof notification.status === "string"
+      && (notification.outbox_status === null || typeof notification.outbox_status === "string")
+      && typeof notification.attempt_count === "number"
+      && typeof notification.max_attempts === "number"
+      && (notification.failure_code === null || typeof notification.failure_code === "string")
+      && typeof notification.retryable === "boolean")
+  ) {
+    throw new Error("The access-request notification API returned an invalid response.");
+  }
+  const rawNotificationWarnings = value.request.notification_warnings;
+  if (
+    !Array.isArray(rawNotificationWarnings)
+    || !rawNotificationWarnings.every((warning) => isRecord(warning)
+      && typeof warning.id === "string"
+      && typeof warning.purpose === "string"
+      && typeof warning.reason === "string"
+      && typeof warning.retryable === "boolean"
+      && typeof warning.created_at === "string")
+  ) {
+    throw new Error("The access-request notification warning API returned an invalid response.");
+  }
+  return {
+    ...value.request,
+    allowed_transitions: value.request.allowed_transitions.filter(
+      (item): item is string => typeof item === "string",
+    ),
+    notifications: rawNotifications as AssistedRequestNotification[],
+    notification_warnings: rawNotificationWarnings as AssistedRequestNotificationWarning[],
+    case: rawCase as AssistedRequestDetail["case"],
+    events: value.events.filter((event): event is Record<string, unknown> => isRecord(event)).map((event) => ({
+      id: typeof event.id === "string" ? event.id : `${String(event.event_type)}-${String(event.created_at)}`,
+      event_type: typeof event.event_type === "string" ? event.event_type : "activity",
+      actor_user_id: typeof event.actor_user_id === "string" ? event.actor_user_id : null,
+      created_at: typeof event.created_at === "string" ? event.created_at : "",
+      details: isRecord(event.details) ? event.details : {},
+    })),
+  } as AssistedRequestDetail;
+}
+
+function parseApplications(value: unknown): { items: Application[]; total: number } {
+  if (
+    !isRecord(value)
+    || !Array.isArray(value.items)
+    || typeof value.total !== "number"
+    || !value.items.every((item) => isRecord(item)
+      && typeof item.application_reference === "string"
+      && typeof item.organization_id === "string"
+      && typeof item.organization_name === "string"
+      && typeof item.status === "string"
+      && (item.withdrawal === null || item.withdrawal === undefined || isRecord(item.withdrawal)))
+  ) {
+    throw new Error("The application API returned an invalid response.");
+  }
+  return { items: value.items as Application[], total: value.total };
+}
+
+function StatusBadge({ value }: { value: string }) {
+  const status = value.toLowerCase();
+  const tone = ["active", "approved", "accepted", "completed", "fulfilled"].includes(status)
+    ? "good"
+    : ["rejected", "failed", "dead_letter", "closed", "duplicate", "spam"].includes(status)
+      ? "danger"
+      : ["received", "submitted", "in_progress", "under_review", "on_hold", "pending"].includes(status)
+        ? "warning"
+        : "neutral";
+  return <span className={`status-badge status-badge--${tone}`}>{formatStatus(value)}</span>;
+}
+
+export function WorkspaceTabs({
+  current,
+  onNavigate,
+}: {
+  current: "overview" | "requests" | "invitations" | "applications" | "assisted" | "evidence";
+  onNavigate: (page: AdminPage) => void;
+}) {
+  return (
+    <nav className="onboarding-tabs" aria-label="Onboarding Operations">
+      <button
+        type="button"
+        className={current === "overview" ? "onboarding-tabs__active" : ""}
+        aria-current={current === "overview" ? "page" : undefined}
+        onClick={() => onNavigate("onboarding-overview")}
+      >
+        Overview
+      </button>
+      <button
+        type="button"
+        className={current === "requests" ? "onboarding-tabs__active" : ""}
+        aria-current={current === "requests" ? "page" : undefined}
+        onClick={() => onNavigate("assisted-requests")}
+      >
+        Access Requests
+      </button>
+      <button
+        type="button"
+        className={current === "invitations" ? "onboarding-tabs__active" : ""}
+        aria-current={current === "invitations" ? "page" : undefined}
+        onClick={() => onNavigate("onboarding-invitations")}
+      >
+        Invitations
+      </button>
+      <button
+        type="button"
+        className={current === "applications" ? "onboarding-tabs__active" : ""}
+        aria-current={current === "applications" ? "page" : undefined}
+        onClick={() => onNavigate("onboarding")}
+      >
+        Organization Applications
+      </button>
+      <button
+        type="button"
+        className={current === "assisted" ? "onboarding-tabs__active" : ""}
+        aria-current={current === "assisted" ? "page" : undefined}
+        onClick={() => onNavigate("assisted-onboarding")}
+      >
+        Assisted Onboarding
+      </button>
+      <button
+        type="button"
+        className={current === "evidence" ? "onboarding-tabs__active" : ""}
+        aria-current={current === "evidence" ? "page" : undefined}
+        onClick={() => onNavigate("onboarding-evidence")}
+      >
+        Evidence review
+      </button>
+    </nav>
+  );
+}
+
+function RequestDetailPanel({
+  item,
+  token,
+  reviewers,
+  onNavigate,
+  onChanged,
+}: {
+  item: AssistedRequestDetail;
+  token: string;
+  reviewers: AssistedReviewer[];
+  onNavigate: (page: AdminPage) => void;
+  onChanged: () => void;
+}) {
+  const [nextStatus, setNextStatus] = useState("");
+  const [customerUpdate, setCustomerUpdate] = useState("");
+  const [duplicateReviewReason, setDuplicateReviewReason] = useState("");
+  const [matchSearch, setMatchSearch] = useState(item.organization_name);
+  const [matches, setMatches] = useState<OrganizationMatch[]>([]);
+  const [selectedOrganization, setSelectedOrganization] = useState("");
+  const [matchError, setMatchError] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [retryingNotification, setRetryingNotification] = useState("");
+  const [findingMatches, setFindingMatches] = useState(false);
+  const mutationKey = useRef<{ payload: string; key: string } | null>(null);
+  const { notifyError, notifySuccess } = useToast();
+  const [activities, setActivities] = useState<AssistedActivity[]>([]);
+  const [sessions, setSessions] = useState<AssistedSession[]>([]);
+  const [engagementLoading, setEngagementLoading] = useState(false);
+  const [engagementError, setEngagementError] = useState("");
+  const [activityMessage, setActivityMessage] = useState("");
+  const [activityType, setActivityType] = useState("email");
+  const [contactMethod, setContactMethod] = useState("email");
+  const [activityOutcome, setActivityOutcome] = useState("contact_successful");
+  const [activityOccurredAt, setActivityOccurredAt] = useState("");
+  const [followUpAt, setFollowUpAt] = useState("");
+  const [sessionStartsAt, setSessionStartsAt] = useState("");
+  const [sessionEndsAt, setSessionEndsAt] = useState("");
+  const [sessionType, setSessionType] = useState("video_meeting");
+  const [meetingLink, setMeetingLink] = useState("");
+  const [sessionPreparation, setSessionPreparation] = useState("");
+  const [selectedReviewer, setSelectedReviewer] = useState("");
+  const [internalNote, setInternalNote] = useState("");
+  const [reopenReason, setReopenReason] = useState("");
+
+  useEffect(() => {
+    setNextStatus("");
+    setCustomerUpdate("");
+    setDuplicateReviewReason("");
+    setMatchSearch(item.organization_name);
+    setMatches([]);
+    setSelectedOrganization("");
+    setMatchError("");
+    setError("");
+    setSelectedReviewer(
+      reviewers.find((reviewer) => reviewer.email === item.assigned_reviewer)?.id ?? "",
+    );
+  }, [item.assigned_reviewer, item.id, reviewers]);
+
+  useEffect(() => {
+    if (!item.case) {
+      setActivities([]);
+      setSessions([]);
+      return;
+    }
+    const controller = new AbortController();
+    setEngagementLoading(true);
+    setEngagementError("");
+    void Promise.all([
+      adminRequest<unknown>(
+        `/api/v1/auth/onboarding/admin/assisted-cases/${encodeURIComponent(item.case.id)}/activities`,
+        token,
+        controller.signal,
+      ),
+      adminRequest<unknown>(
+        `/api/v1/auth/onboarding/admin/assisted-cases/${encodeURIComponent(item.case.id)}/sessions`,
+        token,
+        controller.signal,
+      ),
+    ]).then(([activityPayload, sessionPayload]) => {
+      if (!isRecord(activityPayload) || !Array.isArray(activityPayload.items)
+        || !isRecord(sessionPayload) || !Array.isArray(sessionPayload.items)) {
+        throw new Error("The assisted engagement API returned an invalid response.");
+      }
+      setActivities(activityPayload.items as AssistedActivity[]);
+      setSessions(sessionPayload.items as AssistedSession[]);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setEngagementError(readFailure(failure));
+    }).finally(() => {
+      if (!controller.signal.aborted) setEngagementLoading(false);
+    });
+    return () => controller.abort();
+  }, [item.case, item.id, token]);
+
+  const allowedTransitions = item.allowed_transitions.filter((status) => status !== "CONVERTED_TO_CASE");
+  const statusNeedsCustomerReason = ["APPROVED", "REJECTED", "ON_HOLD", "CLOSED", "CANCELLED"].includes(nextStatus);
+  const canUpdate = Boolean(nextStatus || customerUpdate.trim());
+
+  const submitUpdate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    if (!canUpdate) {
+      setError("Choose a status change or enter a customer-visible update.");
+      return;
+    }
+    if (statusNeedsCustomerReason && !customerUpdate.trim()) {
+      setError("Add the customer-visible explanation required for this decision or cancellation.");
+      return;
+    }
+    if (["CLOSED", "CANCELLED"].includes(nextStatus) && !window.confirm("Cancel this request? The applicant will receive the explanation you entered.")) return;
+    const payload = {
+      ...(nextStatus ? { status: nextStatus } : {}),
+      ...(customerUpdate.trim() ? { customer_visible_update: customerUpdate.trim() } : {}),
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (!mutationKey.current || mutationKey.current.payload !== fingerprint) {
+      mutationKey.current = { payload: fingerprint, key: crypto.randomUUID() };
+    }
+    setBusy(true);
+    try {
+      const result = await adminMutation<Record<string, unknown>>(
+        `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}`,
+        token,
+        payload,
+        { method: "PATCH", idempotencyKey: mutationKey.current.key },
+      );
+      mutationKey.current = null;
+      const queued = result.notification_queued === true;
+      notifySuccess(queued
+        ? "Request updated. The customer notification was queued; final delivery is not confirmed."
+        : "Request updated, but no customer notification was queued. Contact the applicant through an approved channel if needed.");
+      setNextStatus("");
+      setCustomerUpdate("");
+      onChanged();
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const findMatches = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMatchError("");
+    setMatches([]);
+    if (matchSearch.trim().length < 2) {
+      setMatchError("Enter at least two characters to search available draft organizations.");
+      return;
+    }
+    setFindingMatches(true);
+    try {
+      const result = await adminRequest<unknown>(
+        `/api/v1/auth/onboarding/admin/organizations/matches?search=${encodeURIComponent(matchSearch.trim())}`,
+        token,
+      );
+      if (!isRecord(result) || !Array.isArray(result.items) || !result.items.every((match) =>
+        isRecord(match) && typeof match.id === "string" && typeof match.name === "string")) {
+        throw new Error("The organization-match API returned an invalid response.");
+      }
+      setMatches(result.items as OrganizationMatch[]);
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setFindingMatches(false);
+    }
+  };
+
+  const convertRequest = async () => {
+    setError("");
+    if (item.possible_duplicate && !duplicateReviewReason.trim()) {
+      setError("Add a short rationale explaining why it is safe to proceed despite the duplicate warning.");
+      return;
+    }
+    const organization = matches.find((match) => match.id === selectedOrganization);
+    const action = organization
+      ? `Link this request to ${organization.name} and create its onboarding case?`
+      : `Create an onboarding case for ${item.organization_name}?`;
+    if (!window.confirm(action)) return;
+    setBusy(true);
+    try {
+      const payload = {
+        ...(selectedOrganization ? { existing_organization_id: selectedOrganization } : {}),
+        ...(item.possible_duplicate ? { duplicate_review_reason: duplicateReviewReason.trim() } : {}),
+      };
+      await adminMutation(
+        `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}/convert`,
+        token,
+        payload,
+      );
+      notifySuccess("Request converted to an onboarding case.");
+      onChanged();
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryNotification = async (notification: AssistedRequestNotification) => {
+    setError("");
+    setRetryingNotification(notification.id);
+    try {
+      await adminMutation(
+        `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}`
+          + `/notifications/${encodeURIComponent(notification.id)}/retry`,
+        token,
+        {},
+      );
+      notifySuccess("Notification retry queued. Check its status again after the worker processes it.");
+      onChanged();
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setRetryingNotification("");
+    }
+  };
+
+  const retryNotificationWarning = async (warning: AssistedRequestNotificationWarning) => {
+    setError("");
+    setRetryingNotification(warning.id);
+    try {
+      await adminMutation(
+        `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}`
+          + `/notification-warnings/${encodeURIComponent(warning.id)}/retry`,
+        token,
+        {},
+      );
+      notifySuccess("Notification queued. The original message's idempotency key was preserved.");
+      onChanged();
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setRetryingNotification("");
+    }
+  };
+
+  const recordActivity = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!item.case || !activityMessage.trim()) {
+      setEngagementError("Enter the contact update before recording it.");
+      return;
+    }
+    setBusy(true);
+    setEngagementError("");
+    try {
+      await adminMutation(
+        `/api/v1/auth/onboarding/admin/assisted-cases/${encodeURIComponent(item.case.id)}/activities`,
+        token,
+        {
+          activity_type: activityType,
+          contact_method: contactMethod,
+          outcome: activityOutcome,
+          occurred_at: activityOccurredAt || new Date().toISOString(),
+          follow_up_at: followUpAt || undefined,
+          next_action: followUpAt ? activityMessage.trim() : "",
+          summary: activityMessage.trim(),
+        },
+      );
+      setActivityMessage("");
+      setFollowUpAt("");
+      notifySuccess("Customer contact activity recorded.");
+      onChanged();
+    } catch (failure) {
+      setEngagementError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const scheduleSession = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!item.case) return;
+    if (!sessionStartsAt || !sessionEndsAt) {
+      setEngagementError("Choose a start and end time for the session.");
+      return;
+    }
+    setBusy(true);
+    setEngagementError("");
+    try {
+      await adminMutation(
+        `/api/v1/auth/onboarding/admin/assisted-cases/${encodeURIComponent(item.case.id)}/sessions`,
+        token,
+        {
+          starts_at: sessionStartsAt,
+          ends_at: sessionEndsAt,
+          time_zone: "Africa/Nairobi",
+          session_type: sessionType,
+          location_or_link: meetingLink.trim(),
+          agenda: sessionPreparation.trim(),
+          internal_notes: "",
+        },
+      );
+      setSessionStartsAt("");
+      setSessionEndsAt("");
+      setMeetingLink("");
+      setSessionPreparation("");
+      notifySuccess("Assisted onboarding session scheduled.");
+      onChanged();
+    } catch (failure) {
+      setEngagementError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inviteAdministrator = async () => {
+    if (!item.case) return;
+    setError("");
+    if (!window.confirm(`Send an administrator invitation to ${item.email}?`)) return;
+    setBusy(true);
+    try {
+      const result = await adminMutation<Record<string, unknown>>(
+        `/api/v1/auth/onboarding/admin/assisted-cases/${encodeURIComponent(item.case.id)}/invite-administrator`,
+        token,
+        {},
+      );
+      if (result.email_accepted !== true || result.delivery_confirmed !== false) {
+        throw new Error("The invitation response did not confirm the provider acceptance state.");
+      }
+      notifySuccess("The invitation email was accepted by the provider; final delivery is not confirmed.");
+      onChanged();
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assignReviewer = async () => {
+    if (!selectedReviewer) return;
+    setBusy(true);
+    try {
+      await adminMutation(`/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}/reviewer`, token, { reviewer_id: selectedReviewer }, { idempotencyKey: crypto.randomUUID() });
+      notifySuccess("Reviewer assignment recorded.");
+      onChanged();
+    } catch (failure) { notifyError(readFailure(failure)); }
+    finally { setBusy(false); }
+  };
+
+  const addInternalNote = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!internalNote.trim()) return;
+    setBusy(true);
+    try {
+      await adminMutation(`/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}/notes`, token, { note: internalNote.trim() }, { idempotencyKey: crypto.randomUUID() });
+      setInternalNote("");
+      notifySuccess("Private internal note added.");
+      onChanged();
+    } catch (failure) { notifyError(readFailure(failure)); }
+    finally { setBusy(false); }
+  };
+
+  const reopenRequest = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!reopenReason.trim() || !window.confirm("Reopen this request and notify the applicant?")) return;
+    setBusy(true);
+    try {
+      const result = await adminMutation<{ notification_queued: boolean }>(
+        `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}/reopen`,
+        token,
+        { reason: reopenReason.trim() },
+        { idempotencyKey: crypto.randomUUID() },
+      );
+      setReopenReason("");
+      notifySuccess(result.notification_queued
+        ? "Request reopened and the applicant update was queued. Delivery is not confirmed."
+        : "Request reopened. The applicant update could not be queued; contact them through an approved channel.");
+      onChanged();
+    } catch (failure) { notifyError(readFailure(failure)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <section className="onboarding-detail" aria-label={`Request ${item.reference}`}>
+      <div className="onboarding-detail__heading">
+        <div>
+          <p className="eyebrow">{item.request_type === "access_application" ? "Access application" : "Assisted onboarding"}</p>
+          <h2>{item.organization_name}</h2>
+          <p>{item.reference} · Submitted {formatTimestamp(item.created_at)}</p>
+        </div>
+        <StatusBadge value={item.status} />
+      </div>
+      {item.expired_at ? (
+        <p className="onboarding-last-update">Expired {formatTimestamp(item.expired_at)} after 30 days without activity.</p>
+      ) : item.expires_at ? (
+        <p className="onboarding-last-update">Inactivity deadline: {formatTimestamp(item.expires_at)}. Activity or an applicant response restarts the 30-day period.</p>
+      ) : null}
+
+      <dl className="onboarding-contact-grid">
+        <div><dt>Applicant</dt><dd>{item.full_name}</dd></div>
+        <div><dt>Work email</dt><dd>{item.email}</dd></div>
+        <div><dt>Last updated</dt><dd>{formatTimestamp(item.updated_at)}</dd></div>
+        <div><dt>Request type</dt><dd>{formatStatus(item.request_type)}</dd></div>
+        <div><dt>Requested role</dt><dd>{formatStatus(item.requested_role ?? String(item.details.requested_role ?? "owner"))}</dd></div>
+        <div><dt>Assigned reviewer</dt><dd>{item.assigned_reviewer ?? "Unassigned"}</dd></div>
+      </dl>
+
+      <section className="onboarding-subsection">
+        <h3>Review ownership and internal notes</h3>
+        <div className="onboarding-review-assignment">
+          <label><span>Assign Super Admin reviewer</span><select value={selectedReviewer} onChange={(event) => setSelectedReviewer(event.target.value)}><option value="">Choose reviewer</option>{reviewers.map((reviewer) => <option key={reviewer.id} value={reviewer.id}>{reviewer.name} · {reviewer.email}</option>)}</select></label>
+          <button type="button" className="button button--secondary" disabled={busy || !selectedReviewer} onClick={() => void assignReviewer()}>Assign reviewer</button>
+        </div>
+        <form className="onboarding-action-form" onSubmit={(event) => void addInternalNote(event)}>
+          <label><span>Private administrative note</span><textarea value={internalNote} onChange={(event) => setInternalNote(event.target.value)} maxLength={4000} rows={3} /></label>
+          <button type="submit" className="button button--secondary" disabled={busy || !internalNote.trim()}>Add internal note</button>
+        </form>
+        <ul className="onboarding-request-timeline" aria-label="Request history">
+        {item.events.map((event) => <li key={event.id}><span className="onboarding-timeline-dot" aria-hidden="true" /><div><strong>{event.event_type === "internal_note_added" ? "Private note" : formatStatus(event.event_type)}</strong><time dateTime={event.created_at}>{formatTimestamp(event.created_at)}</time><small>Actor: {event.actor_name || event.actor_user_id || "System"}</small>{typeof event.details.note === "string" && <p>{event.details.note}</p>}{typeof event.details.reviewer_email === "string" && <p>Assigned reviewer: {event.details.reviewer_email}</p>}{event.from_status && event.to_status && event.from_status !== event.to_status && <p>{formatStatus(event.from_status)} → {formatStatus(event.to_status)}</p>}</div></li>)}
+        </ul>
+      </section>
+
+      {item.possible_duplicate && (
+        <div className="onboarding-warning" role="note">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <div>
+            <strong>Possible duplicate — review before conversion</strong>
+            <p>
+              {item.duplicate_reference ? `Matched request ${item.duplicate_reference}. ` : ""}
+              {item.duplicate_match_reasons.map(formatStatus).join(", ") || "Compare the request details before proceeding."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <section className="onboarding-subsection">
+        <h3>Submitted information</h3>
+        <dl className="onboarding-information">
+          {Object.entries(item.details).map(([key, value]) => (
+            <div key={key}>
+              <dt>{formatStatus(key)}</dt>
+              <dd>{Array.isArray(value) ? value.join(", ") : isRecord(value) ? JSON.stringify(value) : String(value ?? "—")}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="onboarding-subsection">
+        <h3>Organization and account</h3>
+        {item.organization ? <>
+          <dl className="onboarding-information">
+            <div><dt>Organization identifier</dt><dd>{item.organization.id}</dd></div>
+            <div><dt>Organization status</dt><dd><StatusBadge value={item.organization.status} /></dd></div>
+            <div><dt>Workspace tenant</dt><dd>{item.organization.tenant_id}</dd></div>
+          </dl>
+          <h4>Existing organization administrators</h4>
+          {item.organization.administrators.length ? <ul className="onboarding-notifications">{item.organization.administrators.map((administrator) => <li key={administrator.user_id}><strong>{administrator.name}</strong><span>{administrator.email ?? "Email unavailable"}</span><StatusBadge value={administrator.role} /></li>)}</ul> : <p className="empty-inline">No active organization memberships are recorded yet.</p>}
+        </> : <p className="empty-inline">The organization workspace is created after approval and case conversion.</p>}
+      </section>
+
+      <section className="onboarding-subsection">
+        <h3>Customer communication and review</h3>
+        {["CLOSED", "CANCELLED", "EXPIRED", "REJECTED"].includes(item.status) && <form className="onboarding-action-form" onSubmit={(event) => void reopenRequest(event)}>
+          <label><span>Reopen request (reason sent to applicant)</span><textarea value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} maxLength={1000} rows={3} required /></label>
+          <button type="submit" className="button button--primary" disabled={busy || !reopenReason.trim()}>Reopen request</button>
+        </form>}
+        {item.customer_visible_update && (
+          <p className="onboarding-last-update"><strong>Latest customer update:</strong> {item.customer_visible_update}</p>
+        )}
+        <section className="onboarding-notifications" aria-labelledby="request-notification-status-title">
+          <h4 id="request-notification-status-title">Notification delivery status</h4>
+          {item.notification_warnings.length > 0 && (
+            <div className="onboarding-notification-warning" role="status">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <div>
+                <strong>Some notifications were not queued</strong>
+                <ul>
+                  {item.notification_warnings.map((warning) => (
+                    <li key={warning.id}>
+                      {formatStatus(warning.purpose)} · {formatStatus(warning.reason)} · {formatTimestamp(warning.created_at)}
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  {item.notification_warnings.some((warning) => warning.retryable)
+                    ? "The encrypted original message can be retried after correcting queue or recipient configuration. Use an approved alternate channel if it still fails."
+                    : "No safe retry snapshot is available for this older failure. Follow up through an approved alternate channel."}
+                </p>
+                {item.notification_warnings.filter((warning) => warning.retryable).map((warning) => (
+                  <button
+                    key={warning.id}
+                    type="button"
+                    className="button button--secondary"
+                    disabled={Boolean(retryingNotification) || busy}
+                    onClick={() => void retryNotificationWarning(warning)}
+                  >
+                    <RefreshCw size={15} aria-hidden="true" />
+                    {retryingNotification === warning.id ? "Queueing…" : `Retry ${formatStatus(warning.purpose)}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {item.notifications.length === 0 ? (
+            <p className="empty-inline">
+              {item.notification_warnings.length > 0
+                ? "No queued notifications are recorded for this request."
+                : "No notification issues are recorded for this request."}
+            </p>
+          ) : (
+            <ul>
+              {item.notifications.map((notification) => (
+                <li key={notification.id}>
+                  <div>
+                    <strong>{formatStatus(notification.purpose)}</strong>
+                    <StatusBadge value={notification.outbox_status ?? notification.status} />
+                    <span>
+                      {notification.attempt_count > 0
+                        ? `${notification.attempt_count}/${notification.max_attempts} attempts`
+                        : "Not yet attempted"}
+                    </span>
+                    {notification.failure_code && <span>Failure code: {notification.failure_code}</span>}
+                  </div>
+                  {notification.retryable && (
+                    <button
+                      type="button"
+                      className="button button--secondary"
+                      disabled={Boolean(retryingNotification) || busy}
+                      onClick={() => void retryNotification(notification)}
+                    >
+                      <RefreshCw size={15} aria-hidden="true" />
+                      {retryingNotification === notification.id ? "Queueing…" : "Retry notification"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="onboarding-help">A queued retry or provider acceptance does not confirm delivery to the recipient.</p>
+        </section>
+        {allowedTransitions.length > 0 ? (
+          <form className="onboarding-action-form" onSubmit={(event) => void submitUpdate(event)}>
+            <label>
+              <span>Change request status</span>
+              <select value={nextStatus} onChange={(event) => setNextStatus(event.target.value)}>
+                <option value="">Keep current status</option>
+                {allowedTransitions.map((status) => <option value={status} key={status}>{formatStatus(status)}</option>)}
+              </select>
+            </label>
+            <label>
+              <span>Customer-visible update{statusNeedsCustomerReason ? " (required)" : ""}</span>
+              <textarea
+                value={customerUpdate}
+                onChange={(event) => setCustomerUpdate(event.target.value)}
+                maxLength={1000}
+                rows={3}
+                aria-describedby="request-update-help"
+              />
+            </label>
+            <p id="request-update-help" className="onboarding-help">
+              Approval, rejection, hold, and cancellation decisions require an explanation. Email queueing does not confirm delivery.
+            </p>
+            <button type="submit" className="button button--primary" disabled={busy || !canUpdate}>
+              <CheckCircle2 size={15} aria-hidden="true" /> Save request update
+            </button>
+          </form>
+        ) : (
+          <p className="empty-inline">This request has no further status transitions.</p>
+        )}
+      </section>
+
+      {item.case && (
+        <section className="onboarding-subsection" aria-label="Assisted onboarding engagement">
+          <h3>Contact, follow-up and sessions</h3>
+          {engagementError && <p className="inline-error" role="alert">{engagementError}</p>}
+          {engagementLoading ? (
+            <p className="empty-inline">Loading engagement history…</p>
+          ) : (
+            <>
+              <form className="onboarding-action-form" onSubmit={(event) => void recordActivity(event)}>
+                <label><span>Activity type</span>
+                  <select value={activityType} onChange={(event) => setActivityType(event.target.value)}>
+                    <option value="initial_contact">Initial contact</option>
+                    <option value="follow_up_call">Follow-up call</option>
+                    <option value="email">Email</option>
+                    <option value="meeting">Meeting</option>
+                    <option value="video_consultation">Video consultation</option>
+                    <option value="business_response">Business response</option>
+                    <option value="missed_contact">Missed contact</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                <label><span>Contact method</span>
+                  <select value={contactMethod} onChange={(event) => setContactMethod(event.target.value)}>
+                    <option value="email">Email</option>
+                    <option value="phone">Phone</option>
+                    <option value="meeting">Meeting</option>
+                    <option value="video">Video</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                <label><span>Outcome</span>
+                  <select value={activityOutcome} onChange={(event) => setActivityOutcome(event.target.value)}>
+                    <option value="contact_successful">Contact successful</option>
+                    <option value="no_response">No response</option>
+                    <option value="callback_requested">Callback requested</option>
+                    <option value="interested">Interested</option>
+                    <option value="not_interested">Not interested</option>
+                    <option value="needs_information">Needs information</option>
+                    <option value="postponed">Postponed</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                <label><span>Occurred at</span><input type="datetime-local" value={activityOccurredAt} onChange={(event) => setActivityOccurredAt(event.target.value)} /></label>
+                <label><span>Follow-up due (optional)</span><input type="datetime-local" value={followUpAt} onChange={(event) => setFollowUpAt(event.target.value)} /></label>
+                <label><span>Contact note</span><textarea value={activityMessage} onChange={(event) => setActivityMessage(event.target.value)} maxLength={4000} rows={3} /></label>
+                <button type="submit" className="button button--secondary" disabled={busy || !activityMessage.trim()}><CheckCircle2 size={15} aria-hidden="true" /> Record contact</button>
+              </form>
+
+              {activities.length > 0 && (
+                <ul className="onboarding-notifications" aria-label="Contact history">
+                  {activities.map((activity) => (
+                    <li key={activity.id}>
+                      <strong>{formatStatus(activity.activity_type)} · {formatStatus(activity.contact_method)}</strong>
+                      <StatusBadge value={activity.outcome} />
+                      <span>{formatTimestamp(activity.occurred_at)}</span>
+                      {typeof activity.summary === "string" && <p>{activity.summary}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <form className="onboarding-action-form" onSubmit={(event) => void scheduleSession(event)}>
+                <label><span>Session start</span><input type="datetime-local" value={sessionStartsAt} onChange={(event) => setSessionStartsAt(event.target.value)} /></label>
+                <label><span>Session end</span><input type="datetime-local" value={sessionEndsAt} onChange={(event) => setSessionEndsAt(event.target.value)} /></label>
+                <label><span>Session type</span>
+                  <select value={sessionType} onChange={(event) => setSessionType(event.target.value)}>
+                    <option value="video_meeting">Video meeting</option>
+                    <option value="in_person">In person</option>
+                    <option value="telephone">Telephone</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                <label><span>Verified meeting link (optional)</span><input type="url" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} maxLength={2048} /></label>
+                <label><span>Preparation instructions</span><textarea value={sessionPreparation} onChange={(event) => setSessionPreparation(event.target.value)} maxLength={4000} rows={3} /></label>
+                <button type="submit" className="button button--primary" disabled={busy || !sessionStartsAt || !sessionEndsAt}><FileCheck2 size={15} aria-hidden="true" /> Schedule session</button>
+              </form>
+
+              {sessions.length > 0 && (
+                <ul className="onboarding-notifications" aria-label="Scheduled sessions">
+                  {sessions.map((session) => (
+                    <li key={session.id}>
+                      <strong>{formatStatus(session.session_type)}</strong>
+                      <StatusBadge value={session.status} />
+                      <span>{formatTimestamp(session.starts_at)}–{formatTimestamp(session.ends_at)} · {session.time_zone}</span>
+                      {typeof session.location_or_link === "string" && session.location_or_link && (
+                        <a href={session.location_or_link} target="_blank" rel="noreferrer">Open meeting link</a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {item.status === "APPROVED" && !item.converted && (
+        <section className="onboarding-subsection">
+          <h3>Create the onboarding case</h3>
+          <form className="onboarding-action-form onboarding-match-form" onSubmit={(event) => void findMatches(event)}>
+            <label>
+              <span>Find an available existing organization to link (optional)</span>
+              <input value={matchSearch} onChange={(event) => setMatchSearch(event.target.value)} maxLength={120} />
+            </label>
+            <button type="submit" className="button button--secondary" disabled={findingMatches || busy}>
+              <Search size={15} aria-hidden="true" /> {findingMatches ? "Searching…" : "Find organizations"}
+            </button>
+          </form>
+          {matchError && <p className="inline-error" role="alert">{matchError}</p>}
+          {matches.length > 0 && (
+            <fieldset className="onboarding-match-list">
+              <legend>Matching draft organizations</legend>
+              <label className="onboarding-match-option">
+                <input
+                  type="radio"
+                  name={`organization-match-${item.id}`}
+                  checked={!selectedOrganization}
+                  onChange={() => setSelectedOrganization("")}
+                />
+                <span>Create a new organization</span>
+              </label>
+              {matches.map((match) => (
+                <label className="onboarding-match-option" key={match.id}>
+                  <input
+                    type="radio"
+                    name={`organization-match-${item.id}`}
+                    value={match.id}
+                    checked={selectedOrganization === match.id}
+                    onChange={() => setSelectedOrganization(match.id)}
+                  />
+                  <span>{match.name} <small>{match.id} · {formatStatus(match.onboarding_method)}</small></span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {item.possible_duplicate && (
+            <label className="onboarding-field">
+              <span>Duplicate review rationale (required)</span>
+              <textarea
+                value={duplicateReviewReason}
+                onChange={(event) => setDuplicateReviewReason(event.target.value)}
+                maxLength={1000}
+                rows={2}
+              />
+              <small>Recorded in the request audit history; this explanation is not sent to the applicant.</small>
+            </label>
+          )}
+          <button type="button" className="button button--primary" disabled={busy} onClick={() => void convertRequest()}>
+            <ArrowRight size={15} aria-hidden="true" /> Convert approved request
+          </button>
+        </section>
+      )}
+
+      {item.case && (
+        <section className="onboarding-case-card">
+          <div>
+            <p className="eyebrow">Onboarding case</p>
+            <strong>{item.case.id}</strong>
+            <p><StatusBadge value={item.case.status} /> {item.case.invitation_status && <StatusBadge value={item.case.invitation_status} />}</p>
+            {item.case.invitation_status === "pending" && (
+              <small>Invitation email accepted is not proof of final delivery.</small>
+            )}
+            {item.case.invitation && <dl className="onboarding-information">
+              <div><dt>Invitation reference</dt><dd>{item.case.invitation.id}</dd></div>
+              <div><dt>Invited email and role</dt><dd>{item.case.invitation.email} · {formatStatus(item.case.invitation.role)}</dd></div>
+              <div><dt>Created</dt><dd>{formatTimestamp(item.case.invitation.created_at)}</dd></div>
+              <div><dt>Expires</dt><dd>{formatTimestamp(item.case.invitation.expires_at)}</dd></div>
+              <div><dt>Email provider status</dt><dd>{formatStatus(item.case.invitation.provider_status ?? "unknown")}</dd></div>
+              {item.case.invitation.accepted_at && <div><dt>Accepted</dt><dd>{formatTimestamp(item.case.invitation.accepted_at)}</dd></div>}
+              {item.case.invitation.revoked_at && <div><dt>Revoked</dt><dd>{formatTimestamp(item.case.invitation.revoked_at)}</dd></div>}
+            </dl>}
+          </div>
+          {item.case.invitation_status !== "pending" && item.case.invitation_status !== "accepted" && (
+            <button type="button" className="button button--secondary" disabled={busy} onClick={() => void inviteAdministrator()}>
+              <UserPlus size={15} aria-hidden="true" /> Invite administrator
+            </button>
+          )}
+          {item.case.invitation_status === "accepted" && (
+          <span className="onboarding-invitation-accepted">Invitation accepted; membership activation was recorded.</span>
+          )}
+          {item.case.invitation && (
+          <dl className="onboarding-information">
+            <div><dt>Invitation reference</dt><dd>{item.case.invitation.id}</dd></div>
+            <div><dt>Invited email</dt><dd>{item.case.invitation.email}</dd></div>
+            <div><dt>Approved role</dt><dd>{formatStatus(item.case.invitation.role)}</dd></div>
+            <div><dt>Delivery status</dt><dd>{formatStatus(item.case.invitation.provider_status ?? "not reported")}</dd></div>
+            <div><dt>Created</dt><dd>{formatTimestamp(item.case.invitation.created_at)}</dd></div>
+            <div><dt>Expires</dt><dd>{formatTimestamp(item.case.invitation.expires_at)}</dd></div>
+            <div><dt>Accepted</dt><dd>{item.case.invitation.accepted_at ? formatTimestamp(item.case.invitation.accepted_at) : "—"}</dd></div>
+            <div><dt>Revoked</dt><dd>{item.case.invitation.revoked_at ? formatTimestamp(item.case.invitation.revoked_at) : "—"}</dd></div>
+          </dl>
+          )}
+          <button type="button" className="button button--text" onClick={() => onNavigate("onboarding")}>
+            View applications <ChevronRight size={15} aria-hidden="true" />
+          </button>
+        </section>
+      )}
+
+      {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+export function AssistedRequestsPage({
+  token,
+  onNavigate,
+  refreshKey,
+  initialRequestType = "",
+}: {
+  token: string;
+  onNavigate: (page: AdminPage) => void;
+  refreshKey: number;
+  initialRequestType?: string;
+}) {
+  const [filters, setFilters] = useState(() => ({
+    status: "",
+    requestType: initialRequestType,
+    duplicate: "",
+    search: "",
+    organization: "",
+    role: "",
+    submittedAfter: "",
+    submittedBefore: "",
+    sort: "newest",
+    reference: new URLSearchParams(window.location.search).get("reference") ?? "",
+  }));
+  const [formFilters, setFormFilters] = useState(filters);
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<AsyncState<AssistedRequestList>>({ kind: "loading" });
+  const [selectedId, setSelectedId] = useState("");
+  const [detailRetry, setDetailRetry] = useState(0);
+  const [detail, setDetail] = useState<AsyncState<AssistedRequestDetail> | null>(null);
+  const pageSize = 25;
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+    if (filters.status) params.set("status", filters.status);
+    if (filters.requestType) params.set("request_type", filters.requestType);
+    if (filters.duplicate) params.set("possible_duplicate", filters.duplicate);
+    if (filters.search.trim()) params.set("search", filters.search.trim());
+    if (filters.organization.trim()) params.set("organization", filters.organization.trim());
+    if (filters.role) params.set("requested_role", filters.role);
+    if (filters.submittedAfter) params.set("submitted_after", filters.submittedAfter);
+    if (filters.submittedBefore) params.set("submitted_before", filters.submittedBefore);
+    if (filters.sort) params.set("sort", filters.sort);
+    if (filters.reference.trim()) params.set("reference", filters.reference.trim());
+    return params.toString();
+  }, [filters, offset]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult({ kind: "loading" });
+    adminRequest<unknown>(
+      `/api/v1/auth/onboarding/admin/assisted-requests?${query}`,
+      token,
+      controller.signal,
+    ).then(parseAssistedRequests)
+      .then((data) => {
+        setResult({ kind: "ready", data });
+        setSelectedId((current) => (
+          data.items.some((item) => item.id === current) ? current : data.items[0]?.id || ""
+        ));
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
+      });
+    return () => controller.abort();
+  }, [query, refreshKey, retry, token]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setDetail(null);
+      return;
+    }
+    const controller = new AbortController();
+    setDetail({ kind: "loading" });
+    adminRequest<unknown>(
+      `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(selectedId)}`,
+      token,
+      controller.signal,
+    ).then(parseAssistedRequestDetail)
+      .then((data) => setDetail({ kind: "ready", data }))
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setDetail({ kind: "error", message: readFailure(failure) });
+      });
+    return () => controller.abort();
+  }, [detailRetry, selectedId, token]);
+
+  const applyFilters = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFilters(formFilters);
+    setOffset(0);
+  };
+
+  const items = result.kind === "ready" ? result.data.items : [];
+  const total = result.kind === "ready" ? result.data.total : 0;
+  const detailItem = detail?.kind === "ready" ? detail.data : null;
+
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Tenant management / onboarding</p>
+          <h1>{initialRequestType ? "Assisted onboarding requests" : "Access Requests"}</h1>
+          <p>Review public requests, share customer-visible decisions, create approved cases, and invite the organization administrator.</p>
+        </div>
+      </section>
+      <WorkspaceTabs current={initialRequestType ? "assisted" : "requests"} onNavigate={onNavigate} />
+      <section className="panel onboarding-panel">
+        <form className="filter-bar" onSubmit={applyFilters}>
+          <label className="filter-field filter-field--search">
+            <span>Search applicant, email, organization or reference</span>
+            <input value={formFilters.search} onChange={(event) => setFormFilters((value) => ({ ...value, search: event.target.value }))} maxLength={120} autoComplete="off" />
+          </label>
+          <label className="filter-field">
+            <span>Organization</span>
+            <input value={formFilters.organization} onChange={(event) => setFormFilters((value) => ({ ...value, organization: event.target.value }))} maxLength={200} autoComplete="organization" />
+          </label>
+          <label className="filter-field">
+            <span>Request status</span>
+            <select value={formFilters.status} onChange={(event) => setFormFilters((value) => ({ ...value, status: event.target.value }))}>
+              <option value="">All statuses</option>
+              {["RECEIVED", "CONTACT_PENDING", "CONTACTED", "IN_PROGRESS", "ON_HOLD", "APPROVED", "REJECTED", "CONVERTED_TO_CASE", "FULFILLED", "CANCELLED", "EXPIRED", "CLOSED", "DUPLICATE", "SPAM"].map((status) => <option key={status} value={status}>{formatStatus(status)}</option>)}
+            </select>
+          </label>
+          <label className="filter-field">
+            <span>Request type</span>
+            <select value={formFilters.requestType} onChange={(event) => setFormFilters((value) => ({ ...value, requestType: event.target.value }))}>
+              <option value="">All types</option>
+              <option value="access_application">Access application</option>
+              <option value="assisted_onboarding">Assisted onboarding</option>
+              <option value="legacy">Legacy</option>
+            </select>
+          </label>
+          <label className="filter-field">
+            <span>Requested role</span>
+            <select value={formFilters.role} onChange={(event) => setFormFilters((value) => ({ ...value, role: event.target.value }))}>
+              <option value="">All roles</option><option value="owner">Owner</option><option value="analyst">Analyst</option><option value="auditor">Auditor</option>
+            </select>
+          </label>
+          <label className="filter-field">
+            <span>Duplicate review</span>
+            <select value={formFilters.duplicate} onChange={(event) => setFormFilters((value) => ({ ...value, duplicate: event.target.value }))}>
+              <option value="">All requests</option><option value="true">Possible duplicates</option><option value="false">No duplicate flag</option>
+            </select>
+          </label>
+          <label className="filter-field filter-field--search">
+            <span>Submission date from</span>
+            <input
+              type="date" value={formFilters.submittedAfter}
+              onChange={(event) => setFormFilters((value) => ({ ...value, submittedAfter: event.target.value }))}
+            />
+          </label>
+          <label className="filter-field"><span>Submission date to</span><input type="date" value={formFilters.submittedBefore} onChange={(event) => setFormFilters((value) => ({ ...value, submittedBefore: event.target.value }))} /></label>
+          <label className="filter-field"><span>Sort by</span><select value={formFilters.sort} onChange={(event) => setFormFilters((value) => ({ ...value, sort: event.target.value }))}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="organization">Organization</option></select></label>
+          <label className="filter-field filter-field--search"><span>Request reference</span><input value={formFilters.reference} onChange={(event) => setFormFilters((value) => ({ ...value, reference: event.target.value }))} maxLength={64} autoComplete="off" /></label>
+          <button type="submit" className="button button--primary filter-submit"><Search size={15} aria-hidden="true" /> Apply filters</button>
+          <button type="button" className="button button--secondary filter-submit" onClick={() => setRetry((value) => value + 1)}>
+            <RefreshCw size={15} aria-hidden="true" /> Refresh
+          </button>
+        </form>
+        {result.kind === "error" ? (
+          <div className="onboarding-list-error">
+            <p className="inline-error" role="alert">{result.message}</p>
+            <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+          </div>
+        ) : (
+          <div className="onboarding-workspace">
+            <section className="onboarding-queue" aria-label="Public access request queue">
+              <div className="onboarding-queue__heading">
+                <h2>Request queue</h2>
+                <span>{result.kind === "ready" ? `${total.toLocaleString("en-KE")} total` : "Loading…"}</span>
+              </div>
+              <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
+                {result.kind === "loading" && <p className="empty-inline">Loading access requests…</p>}
+                {result.kind === "ready" && items.length === 0 && <p className="empty-inline">No public requests match these filters.</p>}
+                {items.map((item) => (
+                  <button
+                    type="button"
+                    className={`onboarding-request-row${selectedId === item.id ? " onboarding-request-row--selected" : ""}`}
+                    key={item.id}
+                    onClick={() => setSelectedId(item.id)}
+                    aria-current={selectedId === item.id ? "true" : undefined}
+                  >
+                    <span className="onboarding-request-row__top"><strong>{item.organization_name}</strong><StatusBadge value={item.status} /></span>
+                    <span>{item.reference} · {item.full_name}</span>
+                    <span>{item.email} · {item.phone ?? "Phone not provided"}</span>
+                    <span>{formatStatus(item.request_type)} · {formatStatus(item.requested_role ?? "owner")}{item.possible_duplicate ? " · Possible duplicate" : ""}</span>
+                    <span>{item.assigned_reviewer ? `Reviewer: ${item.assigned_reviewer}` : "Unassigned"}</span>
+                    <time dateTime={item.created_at}>{formatTimestamp(item.created_at)}</time>
+                  </button>
+                ))}
+              </div>
+              <div className="table-footer">
+                <span>{total ? `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}` : "0 requests"}</span>
+                <div className="pagination">
+                  <button type="button" aria-label="Previous request page" disabled={offset <= 0 || result.kind === "loading"} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
+                  <button type="button" aria-label="Next request page" disabled={offset + pageSize >= total || result.kind === "loading"} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
+                </div>
+              </div>
+            </section>
+            <div className="onboarding-detail-column">
+              {detail?.kind === "loading" && <p className="empty-inline" role="status">Loading request details…</p>}
+              {detail?.kind === "error" && (
+                <div className="onboarding-list-error">
+                  <p className="inline-error" role="alert">{detail.message}</p>
+                  <button type="button" className="button button--secondary" onClick={() => setDetailRetry((value) => value + 1)}>Reload details</button>
+                </div>
+              )}
+              {detailItem && (
+                <RequestDetailPanel
+                  key={detailItem.id}
+                  item={detailItem}
+                  token={token}
+                  reviewers={result.kind === "ready" ? result.data.reviewers : []}
+                  onNavigate={onNavigate}
+                  onChanged={() => {
+                    setDetailRetry((value) => value + 1);
+                    setRetry((value) => value + 1);
+                  }}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+export function AccessRequestsOverviewPage({
+  token,
+  onNavigate,
+  refreshKey,
+}: {
+  token: string;
+  onNavigate: (page: AdminPage) => void;
+  refreshKey: number;
+}) {
+  const [result, setResult] = useState<AsyncState<AccessRequestOverview>>({ kind: "loading" });
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult({ kind: "loading" });
+    adminRequest<unknown>(
+      "/api/v1/auth/onboarding/admin/assisted-requests/overview",
+      token,
+      controller.signal,
+    ).then(parseAccessRequestOverview)
+      .then((data) => setResult({ kind: "ready", data }))
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
+      });
+    return () => controller.abort();
+  }, [refreshKey, retry, token]);
+
+  const overview = result.kind === "ready" ? result.data : null;
+  const statuses = [
+    ["RECEIVED", "Newly submitted"],
+    ["IN_PROGRESS", "Under review"],
+    ["ON_HOLD", "Awaiting information"],
+    ["APPROVED", "Approved"],
+    ["REJECTED", "Rejected"],
+    ["CONVERTED_TO_CASE", "In onboarding"],
+    ["FULFILLED", "Fulfilled"],
+    ["CANCELLED", "Cancelled"],
+    ["EXPIRED", "Expired"],
+    ["CLOSED", "Closed (legacy)"],
+    ["DUPLICATE", "Duplicates"],
+    ["SPAM", "Spam"],
+  ] as const;
+
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Onboarding Management</p>
+          <h1>Access request overview</h1>
+          <p>Live workload, request status, and recent administrative activity.</p>
+        </div>
+      </section>
+      <WorkspaceTabs current="overview" onNavigate={onNavigate} />
+      {result.kind === "error" ? (
+        <section className="panel onboarding-panel">
+          <p className="inline-error" role="alert">{result.message}</p>
+          <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+        </section>
+      ) : (
+        <>
+          <section className="onboarding-request-metrics" aria-label="Access request dashboard metrics" aria-busy={result.kind === "loading"}>
+            <div className="onboarding-request-metric"><span>Total requests</span><strong>{overview?.total.toLocaleString("en-KE") ?? "—"}</strong></div>
+            <div className="onboarding-request-metric"><span>Actionable</span><strong>{overview?.actionable.toLocaleString("en-KE") ?? "—"}</strong></div>
+            {statuses.map(([status, label]) => (
+              <div className="onboarding-request-metric" key={status}>
+                <span>{label}</span>
+                <strong>{overview?.status_counts[status]?.toLocaleString("en-KE") ?? (result.kind === "ready" ? "0" : "—")}</strong>
+              </div>
+            ))}
+          </section>
+          {overview && (
+            <div className="onboarding-workspace onboarding-overview-panels">
+              <section className="panel onboarding-panel">
+                <div className="onboarding-queue__heading">
+                  <h2>Recent requests</h2>
+                  <button type="button" className="button button--text" onClick={() => onNavigate("assisted-requests")}>View all</button>
+                </div>
+                {overview.recent_requests.length === 0 ? (
+                  <p className="empty-inline">No access requests have been submitted.</p>
+                ) : (
+                  <ul className="onboarding-request-list">
+                    {overview.recent_requests.map((requestItem) => (
+                      <li key={requestItem.id}>
+                        <button type="button" className="onboarding-request-row" onClick={() => onNavigate("assisted-requests")}>
+                          <span className="onboarding-request-row__top"><strong>{requestItem.organization_name}</strong><StatusBadge value={requestItem.status} /></span>
+                          <span>{requestItem.reference} · {requestItem.full_name} · {formatStatus(requestItem.requested_role)}</span>
+                          <time dateTime={requestItem.created_at}>{formatTimestamp(requestItem.created_at)}</time>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section className="panel onboarding-panel">
+                <h2>Review workload</h2>
+                <p><strong>{overview.review_workload.unassigned.toLocaleString("en-KE")}</strong> actionable requests are unassigned.</p>
+                {overview.review_workload.reviewers.length === 0 ? (
+                  <p className="empty-inline">No active reviewer assignments.</p>
+                ) : (
+                  <ul className="onboarding-notifications">
+                    {overview.review_workload.reviewers.map((reviewer) => (
+                      <li key={reviewer.id}>
+                        <strong>{reviewer.name}</strong>
+                        <span>{reviewer.email}</span>
+                        <StatusBadge value={`${reviewer.open_requests} open requests`} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section className="panel onboarding-panel onboarding-overview-activity">
+                <h2>Recent administrative activity</h2>
+                {overview.recent_activity.length === 0 ? (
+                  <p className="empty-inline">No request activity has been recorded.</p>
+                ) : (
+                  <ul className="onboarding-request-timeline">
+                    {overview.recent_activity.map((activity) => (
+                      <li key={activity.id}>
+                        <span className="onboarding-timeline-dot" aria-hidden="true" />
+                        <div>
+                          <strong>{formatStatus(activity.event_type)} · {activity.reference}</strong>
+                          <time dateTime={activity.created_at}>{formatTimestamp(activity.created_at)}</time>
+                          <small>Actor: {activity.actor_name}</small>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+export function OnboardingInvitationsPage({
+  token,
+  onNavigate,
+}: {
+  token: string;
+  onNavigate: (page: AdminPage) => void;
+}) {
+  const [status, setStatus] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<AsyncState<{
+    summary: Record<string, number>;
+    items: ManagedInvitation[];
+    total: number;
+  }>>({ kind: "loading" });
+  const pageSize = 25;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+    if (status) params.set("status", status);
+    setResult({ kind: "loading" });
+    void Promise.all([
+      adminRequest<unknown>(
+        "/api/v1/auth/onboarding/admin/invitations/summary",
+        token,
+        controller.signal,
+      ).then(parseInvitationSummary),
+      adminRequest<unknown>(
+        `/api/v1/auth/onboarding/admin/invitations?${params}`,
+        token,
+        controller.signal,
+      ).then(parseManagedInvitations),
+    ]).then(([summary, list]) => {
+      setResult({ kind: "ready", data: { summary, ...list } });
+    }).catch((failure: unknown) => {
+      if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
+    });
+    return () => controller.abort();
+  }, [offset, retry, status, token]);
+
+  const data = result.kind === "ready" ? result.data : null;
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Onboarding Management</p>
+          <h1>Organization invitations</h1>
+          <p>Track delivery, expiration, acceptance, and revocation through the existing invitation workflow.</p>
+        </div>
+      </section>
+      <WorkspaceTabs current="invitations" onNavigate={onNavigate} />
+      {result.kind === "error" ? (
+        <section className="panel onboarding-panel">
+          <p className="inline-error" role="alert">{result.message}</p>
+          <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+        </section>
+      ) : (
+        <>
+          <section className="onboarding-request-metrics" aria-label="Invitation totals" aria-busy={result.kind === "loading"}>
+            {[
+              ["total", "Total"],
+              ["pending_acceptance", "Pending"],
+              ["accepted", "Accepted"],
+              ["expired", "Expired"],
+              ["revoked", "Revoked"],
+              ["email_provider_accepted", "Provider accepted"],
+              ["email_delivery_failed", "Delivery failed"],
+              ["expiring_soon", "Expiring soon"],
+            ].map(([key, label]) => (
+              <div className="onboarding-request-metric" key={key}>
+                <span>{label}</span>
+                <strong>{data?.summary[key]?.toLocaleString("en-KE") ?? "—"}</strong>
+              </div>
+            ))}
+          </section>
+          <section className="panel onboarding-panel">
+            <div className="filter-bar">
+              <label className="filter-field">
+                <span>Invitation status</span>
+                <select value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
+                  <option value="">All statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="accepted">Accepted</option>
+                  <option value="expired">Expired</option>
+                  <option value="revoked">Revoked</option>
+                </select>
+              </label>
+              <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>
+                <RefreshCw size={15} aria-hidden="true" /> Refresh
+              </button>
+            </div>
+            {result.kind === "loading" ? (
+              <p className="empty-inline" role="status">Loading organization invitations…</p>
+            ) : data?.items.length === 0 ? (
+              <p className="empty-inline">No invitations match this status.</p>
+            ) : (
+              <div className="onboarding-invitation-table-wrap">
+                <table className="onboarding-invitation-table">
+                  <thead><tr><th>Organization</th><th>Invitee</th><th>Role</th><th>Delivery</th><th>Status</th><th>Created</th><th>Expires</th><th>Accepted</th></tr></thead>
+                  <tbody>
+                    {data?.items.map((invitation) => (
+                      <tr key={invitation.id}>
+                        <td><strong>{invitation.organization_name}</strong><small>{invitation.application_reference ?? invitation.organization_id}</small></td>
+                        <td>{invitation.email}</td>
+                        <td>{formatStatus(invitation.role)}</td>
+                        <td><StatusBadge value={invitation.provider_status ?? "not reported"} /></td>
+                        <td><StatusBadge value={invitation.status} /></td>
+                        <td>{formatTimestamp(invitation.created_at)}</td>
+                        <td>{formatTimestamp(invitation.expires_at)}</td>
+                        <td>{invitation.accepted_at ? formatTimestamp(invitation.accepted_at) : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {data && (
+              <div className="table-footer">
+                <span>{data.total ? `${offset + 1}–${Math.min(offset + pageSize, data.total)} of ${data.total}` : "0 invitations"}</span>
+                <div className="pagination">
+                  <button type="button" aria-label="Previous invitation page" disabled={offset <= 0 || result.kind === "loading"} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
+                  <button type="button" aria-label="Next invitation page" disabled={offset + pageSize >= data.total || result.kind === "loading"} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
+                </div>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+const informationSections = [
+  "business_information",
+  "organization_details",
+  "ownership_contacts",
+  "documents",
+  "mpesa",
+  "security_access",
+  "review",
+];
+
+const verificationDocumentTypes = [
+  "certificate_of_incorporation",
+  "memorandum_articles",
+  "beneficial_ownership_disclosure",
+  "kra_pin_certificate",
+  "authorized_signatory_id",
+  "authorization_letter",
+  "mpesa_account_proof",
+  "bank_settlement_proof",
+  "regulatory_license",
+];
+
+export function OnboardingApplicationsPage({
+  token,
+  onNavigate,
+  refreshKey,
+  initialStatus = "",
+  statusGroup = "",
+  title = "Organization applications",
+}: {
+  token: string;
+  onNavigate: (page: AdminPage) => void;
+  refreshKey: number;
+  initialStatus?: string;
+  statusGroup?: "" | "approved";
+  title?: string;
+}) {
+  const [status, setStatus] = useState(initialStatus);
+  const [method, setMethod] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<AsyncState<{ items: Application[]; total: number }>>({ kind: "loading" });
+  const [detail, setDetail] = useState<AsyncState<ApplicationDetail> | null>(null);
+  const [activationEmail, setActivationEmail] = useState<AsyncState<ActivationEmailStatus> | null>(null);
+  const [selectedReference, setSelectedReference] = useState("");
+  const [decision, setDecision] = useState("");
+  const [reason, setReason] = useState("");
+  const [reopenReason, setReopenReason] = useState("");
+  const [informationSection, setInformationSection] = useState(informationSections[0]);
+  const [evidenceRequired, setEvidenceRequired] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const { notifyError, notifySuccess } = useToast();
+  const pageSize = 25;
+  const items = result.kind === "ready" ? result.data.items : [];
+  const total = result.kind === "ready" ? result.data.total : 0;
+  const selected = items.find((item) => item.application_reference === selectedReference) ?? null;
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+    if (status) params.set("status", status);
+    if (method) params.set("method", method);
+    if (statusGroup) params.set("status_group", statusGroup);
+    return params.toString();
+  }, [method, offset, status, statusGroup]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult({ kind: "loading" });
+    adminRequest<unknown>(
+      `/api/v1/auth/onboarding/admin/applications?${query}`,
+      token,
+      controller.signal,
+    ).then(parseApplications)
+      .then((data) => {
+        setResult({ kind: "ready", data });
+        setSelectedReference((current) => (
+          data.items.some((item) => item.application_reference === current)
+            ? current
+            : data.items[0]?.application_reference || ""
+        ));
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
+      });
+    return () => controller.abort();
+  }, [query, refreshKey, retry, token]);
+
+  useEffect(() => {
+    if (!selectedReference) {
+      setDetail(null);
+      return;
+    }
+    const controller = new AbortController();
+    setDetail({ kind: "loading" });
+    adminRequest<unknown>(
+      `/api/v1/auth/onboarding/admin/applications/${encodeURIComponent(selectedReference)}`,
+      token,
+      controller.signal,
+    ).then(parseApplicationDetail)
+      .then((data) => setDetail({ kind: "ready", data }))
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setDetail({ kind: "error", message: readFailure(failure) });
+      });
+    return () => controller.abort();
+  }, [refreshKey, retry, selectedReference, token]);
+
+  useEffect(() => {
+    if (!selected?.organization_id) {
+      setActivationEmail(null);
+      return;
+    }
+    const controller = new AbortController();
+    setActivationEmail({ kind: "loading" });
+    adminRequest<unknown>(
+      `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/provisioning`,
+      token,
+      controller.signal,
+    ).then(parseActivationEmailStatus)
+      .then((data) => setActivationEmail({ kind: "ready", data }))
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) {
+          setActivationEmail({ kind: "error", message: readFailure(failure) });
+        }
+      });
+    return () => controller.abort();
+  }, [refreshKey, retry, selected?.organization_id, token]);
+
+  useEffect(() => {
+    setDecision("");
+    setReason("");
+    setReopenReason("");
+    setEvidenceRequired([]);
+    setError("");
+  }, [selectedReference]);
+
+  const applyFilters = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setOffset(0);
+    setRetry((value) => value + 1);
+  };
+
+  const decisions = selected
+    ? selected.status === "SUBMITTED"
+      ? ["start_review", "approve", "reject", "request_information", "request_verification"]
+      : ["UNDER_REVIEW", "ACTION_REQUIRED"].includes(selected.status)
+        ? ["approve", "reject", "request_information", "request_verification"]
+        : []
+    : [];
+  const canRetryProvisioning = selected?.status === "PROVISIONING_FAILED"
+    || selected?.provisioning_status === "PROVISIONING_FAILED";
+
+  const submitDecision = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    if (!selected || !decision || !reason.trim()) {
+      setError("Choose a review decision and provide its customer-visible reason.");
+      return;
+    }
+    if (decision === "request_verification" && evidenceRequired.length === 0) {
+      setError("Select at least one evidence type for the applicant to provide.");
+      return;
+    }
+    const informationRequests = decision === "request_information"
+      ? [{
+        section: informationSection,
+        requested_information: reason.trim(),
+        responsible_party: "applicant",
+      }]
+      : [];
+    setBusy(true);
+    try {
+      const response = await adminMutation<Record<string, unknown>>(
+        `/api/v1/auth/onboarding/admin/applications/${encodeURIComponent(selected.application_reference)}/review`,
+        token,
+        {
+          decision,
+          reason: reason.trim(),
+          information_requests: informationRequests,
+          ...(decision === "request_verification" ? { evidence_required: evidenceRequired } : {}),
+        },
+      );
+      if (typeof response.status !== "string") {
+        throw new Error("The review response did not contain an application status.");
+      }
+      notifySuccess(`Application review saved. Status: ${formatStatus(response.status)}.`);
+      setDecision("");
+      setReason("");
+      setRetry((value) => value + 1);
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryProvisioning = async () => {
+    if (!selected) return;
+    setError("");
+    if (!window.confirm(`Retry workspace provisioning for ${selected.organization_name}?`)) return;
+    setBusy(true);
+    try {
+      const response = await adminMutation<Record<string, unknown>>(
+        `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/provisioning/retry`,
+        token,
+        {},
+      );
+      if (typeof response.provisioning_status !== "string") {
+        throw new Error("The provisioning response did not contain a current status.");
+      }
+      notifySuccess(`Provisioning retry recorded. Status: ${formatStatus(response.provisioning_status)}.`);
+      setRetry((value) => value + 1);
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryActivationEmail = async () => {
+    if (!selected) return;
+    setError("");
+    if (!window.confirm(`Queue or retry the activation email for ${selected.organization_name}?`)) return;
+    setBusy(true);
+    try {
+      const response = await adminMutation<Record<string, unknown>>(
+        `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/activation-email/retry`,
+        token,
+        {},
+      );
+      if (typeof response.status !== "string") {
+        throw new Error("The activation-email response did not contain a current status.");
+      }
+      notifySuccess(`Activation email retry recorded. Status: ${formatStatus(response.status)}.`);
+      setRetry((value) => value + 1);
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reopenApplication = async () => {
+    if (!selected || selected.status !== "WITHDRAWN" || !reopenReason.trim()) return;
+    if (!window.confirm(
+      "Reopen this application for review? Its unused restart draft will be closed, and this action will be recorded with your reason.",
+    )) return;
+    setBusy(true);
+    try {
+      const response = await adminMutation<Record<string, unknown>>(
+        `/api/v1/auth/onboarding/admin/applications/${encodeURIComponent(selected.application_reference)}/reopen`,
+        token,
+        { reason: reopenReason.trim() },
+      );
+      if (response.status !== "UNDER_REVIEW") {
+        throw new Error("The reopen response did not confirm the review status.");
+      }
+      notifySuccess("Application reopened for review. The action and reason were audited.");
+      setReopenReason("");
+      setRetry((value) => value + 1);
+    } catch (failure) {
+      notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="page-intro">
+        <div>
+          <p className="eyebrow">Tenant management / onboarding</p>
+          <h1>{title}</h1>
+          <p>Review submitted self-service and assisted applications, request corrections, and recover failed provisioning.</p>
+        </div>
+      </section>
+      <WorkspaceTabs current="applications" onNavigate={onNavigate} />
+      <section className="panel onboarding-panel">
+        <form className="filter-bar" onSubmit={applyFilters}>
+          <label className="filter-field">
+            <span>Application status</span>
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">{statusGroup ? "All approved statuses" : "All statuses"}</option>
+              {(statusGroup ? ["APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE"] : ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "ACTION_REQUIRED", "APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE", "REJECTED", "EXPIRED", "WITHDRAWN"]).map((value) => <option value={value} key={value}>{formatStatus(value)}</option>)}
+            </select>
+          </label>
+          <label className="filter-field">
+            <span>Onboarding method</span>
+            <select value={method} onChange={(event) => setMethod(event.target.value)}>
+              <option value="">All methods</option><option value="SELF_SERVICE">Self-service</option><option value="ASSISTED">Assisted</option>
+            </select>
+          </label>
+          <button type="submit" className="button button--primary filter-submit"><Search size={15} aria-hidden="true" /> Apply filters</button>
+          <button type="button" className="button button--secondary filter-submit" onClick={() => setRetry((value) => value + 1)}>
+            <RefreshCw size={15} aria-hidden="true" /> Refresh
+          </button>
+        </form>
+        {result.kind === "error" ? (
+          <div className="onboarding-list-error">
+            <p className="inline-error" role="alert">{result.message}</p>
+            <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+          </div>
+        ) : (
+          <div className="onboarding-workspace onboarding-workspace--applications">
+            <section className="onboarding-queue" aria-label="Onboarding application queue">
+              <div className="onboarding-queue__heading">
+                <h2>Application queue</h2>
+                <span>{result.kind === "ready" ? `${total.toLocaleString("en-KE")} total` : "Loading…"}</span>
+              </div>
+              <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
+                {result.kind === "loading" && <p className="empty-inline">Loading applications…</p>}
+                {result.kind === "ready" && items.length === 0 && <p className="empty-inline">No applications match these filters.</p>}
+                {items.map((item) => (
+                  <button
+                    type="button"
+                    className={`onboarding-request-row${selectedReference === item.application_reference ? " onboarding-request-row--selected" : ""}`}
+                    key={item.application_reference}
+                    onClick={() => setSelectedReference(item.application_reference)}
+                    aria-current={selectedReference === item.application_reference ? "true" : undefined}
+                  >
+                    <span className="onboarding-request-row__top"><strong>{item.organization_name}</strong><StatusBadge value={item.status} /></span>
+                    <span>{item.application_reference} · {formatStatus(item.method)}</span>
+                    <span>{item.submitted_at ? `Submitted ${formatTimestamp(item.submitted_at)}` : `Created ${formatTimestamp(item.created_at)}`}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="table-footer">
+                <span>{total ? `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}` : "0 applications"}</span>
+                <div className="pagination">
+                  <button type="button" aria-label="Previous application page" disabled={offset <= 0 || result.kind === "loading"} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
+                  <button type="button" aria-label="Next application page" disabled={offset + pageSize >= total || result.kind === "loading"} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
+                </div>
+              </div>
+            </section>
+            <section className="onboarding-detail" aria-label="Selected application">
+              {!selected && result.kind === "ready" && <p className="empty-inline">Select an application to review it.</p>}
+              {selected && (
+                <>
+                  <div className="onboarding-detail__heading">
+                    <div>
+                      <p className="eyebrow">{formatStatus(selected.method)} application</p>
+                      <h2>{selected.organization_name}</h2>
+                      <p>{selected.application_reference} · Tenant {selected.tenant_id}</p>
+                    </div>
+                    <StatusBadge value={selected.status} />
+                  </div>
+                  <dl className="onboarding-contact-grid">
+                    <div><dt>Organization ID</dt><dd>{selected.organization_id}</dd></div>
+                    <div><dt>Submitted</dt><dd>{formatTimestamp(selected.submitted_at)}</dd></div>
+                    <div><dt>Provisioning</dt><dd><StatusBadge value={selected.provisioning_status} /></dd></div>
+                    <div><dt>Information requests</dt><dd>{selected.information_requests.length}</dd></div>
+                  </dl>
+                  {selected.status === "WITHDRAWN" && (
+                    <section className="onboarding-withdrawal" aria-labelledby="withdrawal-details-title">
+                      <h3 id="withdrawal-details-title">Application withdrawn</h3>
+                      <p>Review and provisioning are stopped. The original submission and documents remain preserved.</p>
+                      <dl className="onboarding-contact-grid">
+                        <div><dt>Previous status</dt><dd>{detail?.kind === "ready" && detail.data.withdrawal?.previous_status
+                          ? formatStatus(detail.data.withdrawal.previous_status)
+                          : "Unavailable"}</dd></div>
+                        <div><dt>Withdrawn</dt><dd>{detail?.kind === "ready" && detail.data.withdrawal
+                          ? formatTimestamp(detail.data.withdrawal.withdrawn_at)
+                          : "Unavailable"}</dd></div>
+                        <div><dt>Initiated by</dt><dd>{detail?.kind === "ready" && detail.data.withdrawal?.actor_user_id
+                          ? detail.data.withdrawal.actor_user_id
+                          : "Unavailable"}</dd></div>
+                        <div><dt>Applicant reason</dt><dd>{detail?.kind === "ready"
+                          ? detail.data.withdrawal?.reason || "No reason provided"
+                          : "Loading…"}</dd></div>
+                      </dl>
+                      <h4>Application history</h4>
+                      {detail?.kind === "ready"
+                        ? <ol className="onboarding-withdrawal__history">
+                          {detail.data.history.map((event, index) => (
+                            <li key={`${event.event_type}-${event.created_at}-${index}`}>
+                              <strong>{formatStatus(event.event_type)}</strong>
+                              <span>{formatTimestamp(event.created_at)}</span>
+                              {event.from_status && event.to_status
+                                && <span>{formatStatus(event.from_status)} → {formatStatus(event.to_status)}</span>}
+                              {typeof event.details.reason === "string" && <p>{event.details.reason}</p>}
+                            </li>
+                          ))}
+                        </ol>
+                        : <p className="onboarding-help">Loading application history…</p>}
+                      <label className="onboarding-reopen-reason">
+                        <span>Reason for authorized reopening (required)</span>
+                        <textarea
+                          value={reopenReason}
+                          maxLength={1000}
+                          rows={3}
+                          onChange={(event) => setReopenReason(event.target.value)}
+                        />
+                      </label>
+                      <p className="onboarding-help">
+                        Reopening returns the original application to review and closes its unused restart draft. This action is recorded in the audit history.
+                      </p>
+                      <button
+                        type="button"
+                        className="button button--secondary"
+                        disabled={busy || !reopenReason.trim() || detail?.kind !== "ready"}
+                        onClick={() => void reopenApplication()}
+                      >
+                        Reopen for review
+                      </button>
+                    </section>
+                  )}
+                  <section className="onboarding-subsection">
+                    <h3>Submitted business profile</h3>
+                    {detail?.kind === "loading" && <p className="empty-inline">Loading submitted application details…</p>}
+                    {detail?.kind === "error" && (
+                      <div className="onboarding-list-error">
+                        <p className="inline-error" role="alert">{detail.message}</p>
+                        <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry details</button>
+                      </div>
+                    )}
+                    {detail?.kind === "ready" && !detail.data.revision && (
+                      <p className="empty-inline">No submitted application revision is available yet.</p>
+                    )}
+                    {detail?.kind === "ready" && detail.data.revision && (
+                      <>
+                        <p className="onboarding-help">
+                          Revision {detail.data.revision.number} · {formatStatus(detail.data.revision.status)} · Submitted {formatTimestamp(detail.data.revision.submitted_at)}
+                        </p>
+                        {Object.entries(detail.data.revision.profile).length > 0 ? (
+                          <dl className="onboarding-contact-grid">
+                            {Object.entries(detail.data.revision.profile).map(([key, value]) => (
+                              <div key={key}>
+                                <dt>{formatStatus(key)}</dt>
+                                <dd>{formatReviewValue(value)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        ) : <p className="empty-inline">This revision contains no reviewable business profile fields.</p>}
+                        {detail.data.revision.documents.length > 0 && (
+                          <div>
+                            <h4>Submitted evidence</h4>
+                            <ul>
+                              {detail.data.revision.documents.map((document, index) => (
+                                <li key={typeof document.id === "string" ? document.id : index}>
+                                  {formatStatus(String(document.document_type ?? "document"))}
+                                  {typeof document.file_name === "string" ? ` · ${document.file_name}` : ""}
+                                  {typeof document.verification_status === "string" ? ` · ${formatStatus(document.verification_status)}` : ""}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {Object.keys(detail.data.revision.agreement_versions).length > 0 && (
+                          <p className="onboarding-help">
+                            Accepted agreements: {Object.entries(detail.data.revision.agreement_versions)
+                              .map(([agreement, version]) => `${formatStatus(agreement)} v${version}`)
+                              .join(", ")}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </section>
+                  {selected.method === "ASSISTED" && (
+                    <p className="onboarding-warning onboarding-warning--plain">
+                      <AlertTriangle size={17} aria-hidden="true" />
+                      Assisted applications enforce separation of duties: the reviewer cannot be the case preparer or assignee.
+                    </p>
+                  )}
+                  {decisions.length > 0 && (
+                    <section className="onboarding-subsection">
+                      <h3>Review decision</h3>
+                      <form className="onboarding-action-form" onSubmit={(event) => void submitDecision(event)}>
+                        <label>
+                          <span>Decision</span>
+                          <select value={decision} onChange={(event) => setDecision(event.target.value)}>
+                            <option value="">Choose a decision</option>
+                            {decisions.map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
+                          </select>
+                        </label>
+                        {decision === "request_information" && (
+                          <label>
+                            <span>Application section</span>
+                            <select value={informationSection} onChange={(event) => setInformationSection(event.target.value)}>
+                              {informationSections.map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
+                            </select>
+                          </label>
+                        )}
+                        <label>
+                          <span>Reason shown to the applicant (required)</span>
+                          <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} rows={3} />
+                        </label>
+                        {decision === "request_information" && <p className="onboarding-help">This message becomes the applicant's information request. They can respond in the tenant app and resubmit.</p>}
+                        {decision === "request_verification" && (
+                          <fieldset className="onboarding-evidence-requirements">
+                            <legend>Evidence the applicant must provide</legend>
+                            {verificationDocumentTypes.map((type) => (
+                              <label key={type}>
+                                <input
+                                  type="checkbox"
+                                  checked={evidenceRequired.includes(type)}
+                                  onChange={(event) => setEvidenceRequired((current) => (
+                                    event.target.checked
+                                      ? [...current, type]
+                                      : current.filter((value) => value !== type)
+                                  ))}
+                                />
+                                <span>{formatStatus(type)}</span>
+                              </label>
+                            ))}
+                          </fieldset>
+                        )}
+                        {decision === "request_verification" && <p className="onboarding-help">The applicant can submit this request after uploading every selected evidence type. Review those files in Evidence review.</p>}
+                        <button
+                          type="submit"
+                          className="button button--primary"
+                          disabled={busy || !decision || !reason.trim() || (decision === "request_verification" && evidenceRequired.length === 0)}
+                        >
+                          <FileCheck2 size={15} aria-hidden="true" /> Save review decision
+                        </button>
+                      </form>
+                    </section>
+                  )}
+                  {canRetryProvisioning && (
+                    <section className="onboarding-subsection">
+                      <h3>Provisioning recovery</h3>
+                      <p className="onboarding-help">Retry follows the API's activation checks. A failed retry remains visible and does not grant dashboard access.</p>
+                      <button type="button" className="button button--secondary" disabled={busy} onClick={() => void retryProvisioning()}>
+                        <RefreshCw size={15} aria-hidden="true" /> Retry provisioning
+                      </button>
+                    </section>
+                  )}
+                  <section className="onboarding-subsection" aria-labelledby="activation-email-title">
+                    <h3 id="activation-email-title">Activation email</h3>
+                    {activationEmail?.kind === "loading" && <p className="onboarding-help" role="status">Loading activation-email status…</p>}
+                    {activationEmail?.kind === "error" && (
+                      <div className="onboarding-list-error">
+                        <p className="inline-error" role="alert">{activationEmail.message}</p>
+                        <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry email status</button>
+                      </div>
+                    )}
+                    {activationEmail?.kind === "ready" && (
+                      <>
+                        <dl className="onboarding-contact-grid">
+                          <div><dt>Notification</dt><dd><StatusBadge value={activationEmail.data.status} /></dd></div>
+                          <div><dt>Outbox</dt><dd>{activationEmail.data.outbox_status ? <StatusBadge value={activationEmail.data.outbox_status} /> : "—"}</dd></div>
+                          <div><dt>Attempts</dt><dd>{activationEmail.data.max_attempts > 0 ? `${activationEmail.data.attempt_count} of ${activationEmail.data.max_attempts}` : "—"}</dd></div>
+                        </dl>
+                        {activationEmail.data.status === "accepted" && (
+                          <p className="onboarding-help">The provider accepted the email; this does not confirm delivery to the recipient.</p>
+                        )}
+                        {activationEmail.data.failure_code && (
+                          <p className="onboarding-warning onboarding-warning--plain">Delivery needs attention ({formatStatus(activationEmail.data.failure_code)}). Raw provider details are not shown.</p>
+                        )}
+                        {activationEmail.data.reason === "owner_email_not_verified" && (
+                          <p className="onboarding-warning onboarding-warning--plain">The owner must verify their email before workspace activation can complete. Retry provisioning after verification.</p>
+                        )}
+                        {activationEmail.data.reason === "owner_email_missing" && (
+                          <p className="onboarding-warning onboarding-warning--plain">The owner account has no email address. Resolve the account record before retrying provisioning.</p>
+                        )}
+                        {activationEmail.data.retryable && (
+                          <button type="button" className="button button--secondary" disabled={busy} onClick={() => void retryActivationEmail()}>
+                            <RefreshCw size={15} aria-hidden="true" /> Queue or retry activation email
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </section>
+                  {selected.status === "ACTIVE" && (
+                    <p className="onboarding-success"><CheckCircle2 size={16} aria-hidden="true" /> Application is active. The tenant app remains the authority for dashboard access.</p>
+                  )}
+                </>
+              )}
+              {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
+            </section>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
