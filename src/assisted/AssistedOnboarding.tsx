@@ -57,7 +57,13 @@ function Notice({ children, error = false }: { children: ReactNode; error?: bool
   return <div className={"notice " + (error ? "warning" : "info")} role={error ? "alert" : "status"}>{children}</div>;
 }
 function Status({ value }: { value: string | null | undefined }) {
-  return value ? <span className="assisted-status">{label(value)}</span> : <>—</>;
+  if (!value) return <>—</>;
+  const normalized = value.toLowerCase();
+  const tone = ["active", "accepted", "approved", "completed", "verified", "succeeded", "converted_to_case"].includes(normalized)
+    ? "positive" : ["failed", "rejected", "revoked", "provisioning_failed", "cancelled"].includes(normalized)
+      ? "critical" : ["action_required", "on_hold", "pending", "contact_pending", "expired"].includes(normalized)
+        ? "attention" : "neutral";
+  return <span className="assisted-status" data-tone={tone}>{label(value)}</span>;
 }
 function Fields({ items }: { items: [string, ReactNode][] }) {
   return <dl className="assisted-fields">{items.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || "—"}</dd></div>)}</dl>;
@@ -144,7 +150,7 @@ export function AssistedOnboarding() {
     }
   }
   const authorized = !authBlock && !!gate.data;
-  return <div className="page-content assisted">
+  return <div className="page-content assisted"><div className="assisted-layout">
     <div className="page-heading"><div><div className="eyebrow">ONBOARDING OPERATIONS</div><h1>Assisted onboarding</h1><p>Assess requests, coordinate preparation and independently review submitted applications.</p></div>
       <button className="button-secondary" onClick={refresh} disabled={pendingAction}>Refresh</button></div>
     {authBlock && <Notice error>{authBlock.message} {authBlock.kind === "session" && <a href={signIn} target="_blank" rel="noopener noreferrer">Open staff sign-in</a>}</Notice>}
@@ -160,7 +166,7 @@ export function AssistedOnboarding() {
         {selection.tab === "applications" && <ApplicationPanel key={selectionKey} id={selection.id} revision={revision} check={check} select={onSelect} mutate={mutate} busy={pendingAction}/>}
       </> : <QueuePanel key={selection.tab} tab={selection.tab} revision={revision} check={check} select={onSelect}/>}
     </>}
-  </div>;
+  </div></div>;
 }
 
 type Screen = { id: string; revision: number; check: Check; select: (tab: Tab, id?: string) => void; busy: boolean;
@@ -182,7 +188,7 @@ function QueuePanel({ tab, revision, check, select }: Pick<Screen, "revision" | 
       <option value="">All statuses</option>{filters.map(item => <option key={item} value={item}>{label(item)}</option>)}
     </select></label>
     <Loaded state={state} render={queue => <>
-      {queue.items.length ? <div className="assisted-table"><table><thead><tr><th scope="col">Reference</th><th scope="col">Organization</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead><tbody>
+      {queue.items.length ? <div className="assisted-table" role="region" aria-label={tabLabels[tab] + " table"} tabIndex={0}><table><thead><tr><th scope="col">Reference</th><th scope="col">Organization</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead><tbody>
         {queue.items.map(row => {
           const item = row as Intake | Case | Application;
           const key = "id" in item ? item.id : item.application_reference;
@@ -246,7 +252,7 @@ function IntakePanel(props: Screen) {
         <option value="">Keep current status</option>{requestTransitions[request.status].map(item => <option key={item} value={item}>{label(item)}</option>)}
       </select></label>
       <label>Applicant-visible update<textarea rows={3} maxLength={1000} required={["APPROVED", "REJECTED", "ON_HOLD"].includes(next)} value={update} onChange={event => setUpdate(event.target.value)}/></label>
-      <button className="button-secondary" disabled={busy || (!next && !update.trim())}>Save intake update</button></form></Panel>}
+      <button className="button-secondary assisted-primary" disabled={busy || (!next && !update.trim())}>Save intake update</button></form></Panel>}
     {["IN_PROGRESS", "APPROVED"].includes(request.status) && !request.converted && <Panel title="Create an assisted case" subtitle="Check for an eligible existing draft first, or start a new organization draft. This does not send an administrator invitation.">
       <form className="assisted-form assisted-inline" onSubmit={lookup}><label>Find existing draft<input minLength={2} maxLength={120} placeholder={request.organization_name} value={search} onChange={event => { setSearch(event.target.value); setResults(null); setMatch(""); setConfirmConvert(false); }}/></label>
         <button className="button-secondary" disabled={searching || busy}>{searching ? "Searching…" : "Search"}</button></form>
@@ -260,7 +266,7 @@ function IntakePanel(props: Screen) {
         });
       }}>
         <label className="assisted-check"><input type="checkbox" required checked={confirmConvert} onChange={event => setConfirmConvert(event.target.checked)}/> {match ? "Link the selected eligible draft" : "Create a new organization draft"}</label>
-        <button className="button-secondary" disabled={busy || !confirmConvert}>Convert to case</button>
+        <button className="button-secondary assisted-primary" disabled={busy || !confirmConvert}>Convert to case</button>
       </form></Panel>}
     <Panel title="Intake history">{events.length ? <ol className="assisted-history">{events.map((event, index) => <li key={event.created_at + index}>
       <div><strong>{label(event.event_type)}</strong>{event.to_status && <> · {label(event.to_status)}</>}</div><time dateTime={event.created_at}>{date(event.created_at)}</time>
@@ -316,7 +322,7 @@ function CasePanel({ id, revision, check, select, mutate, busy }: Screen) {
           </select></label>
           {!items.length && <p className="assisted-muted">No active representatives are eligible for assignment.</p>}
           <label>Assignment reason<input maxLength={500} value={reason} onChange={event => setReason(event.target.value)}/></label>
-          <button className="button-secondary" disabled={busy || assignee === null || assignee === (onboardCase.assigned_to_user_id ?? "")}>Save assignment</button>
+          <button className="button-secondary assisted-primary" disabled={busy || assignee === null || assignee === (onboardCase.assigned_to_user_id ?? "")}>Save assignment</button>
         </form>}/></Panel>}
       <Panel title="Administrator invitation" subtitle="Provider acceptance does not confirm delivery or the administrator’s acceptance.">
         {invitationId ? <Loaded state={inviteState} render={value => renderInvite(value.invitation)}/> : <p className="assisted-muted">No invitation has been sent.</p>}
@@ -327,7 +333,7 @@ function CasePanel({ id, revision, check, select, mutate, busy }: Screen) {
           else if (invitationId) void mutate(() => assisted.manageInvitation(invitationId, confirm), value => confirm === "revoke" ? "Invitation revoked." : value.email_accepted || value.email_provider_accepted ? "Replacement invitation accepted by the email provider. Delivery is not confirmed." : "Resend processed. Check email provider status.", () => setConfirm(null));
         }}>
           <p>{confirm === "invite" ? "Send the invitation to " + email + "?" : confirm === "resend" ? "Send a replacement link? The previous link will no longer work." : "Revoke this link? The recipient will no longer be able to accept it."}</p>
-          <div className="assisted-actions"><button className="button-secondary" disabled={busy}>Confirm {confirm}</button><button type="button" className="button-secondary" onClick={() => setConfirm(null)} disabled={busy}>Cancel</button></div>
+          <div className="assisted-actions"><button className={"button-secondary " + (confirm === "revoke" ? "assisted-danger" : "assisted-primary")} disabled={busy}>Confirm {confirm}</button><button type="button" className="button-secondary" onClick={() => setConfirm(null)} disabled={busy}>Cancel</button></div>
         </form>}
       </Panel>
     </>;
@@ -394,7 +400,7 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
           </>}
           {validation && <Notice error>{validation}</Notice>}
           {(decision === "approve" || decision === "reject") && <label className="assisted-check"><input type="checkbox" required checked={reviewConfirmed} onChange={event => setReviewConfirmed(event.target.checked)}/> Confirm {reviewDecisions[decision].toLowerCase()} for {id}</label>}
-          <button className="button-secondary" disabled={busy || !decision}>Save review decision</button>
+          <button className={"button-secondary " + (decision === "reject" ? "assisted-danger" : "assisted-primary")} disabled={busy || !decision}>Save review decision</button>
         </form></Panel>}
       {!!application.information_requests?.length && <Panel title="Correction history">
         <ol className="assisted-history">{application.information_requests.map(row => <li key={row.id}>
@@ -415,7 +421,7 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
               void mutate(() => assisted.retry(application.organization_id, id), value => value.provisioning_status === "ACTIVE" ? "Workspace is active." : "Provisioning attempt completed. Check the recorded status.", () => setRetryConfirmed(false));
             }}>
               <label className="assisted-check"><input type="checkbox" required checked={retryConfirmed} onChange={event => setRetryConfirmed(event.target.checked)}/> Confirm provisioning retry for {id}</label>
-              <button className="button-secondary" disabled={busy || !retryConfirmed}>Retry provisioning</button>
+              <button className="button-secondary assisted-primary" disabled={busy || !retryConfirmed}>Retry provisioning</button>
             </form>}
           </>;
         }}/>
@@ -423,4 +429,3 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
     </>;
   }}/>;
 }
-
