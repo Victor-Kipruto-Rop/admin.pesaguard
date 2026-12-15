@@ -1,5 +1,9 @@
 FROM node:22-alpine AS build
 WORKDIR /app
+ARG VITE_ADMIN_API_BASE_URL=https://api.pesaguard.co.ke
+ARG VITE_ADMIN_SIGN_IN_URL=https://app.pesaguard.co.ke/login
+ENV VITE_ADMIN_API_BASE_URL=$VITE_ADMIN_API_BASE_URL
+ENV VITE_ADMIN_SIGN_IN_URL=$VITE_ADMIN_SIGN_IN_URL
 COPY package*.json ./
 RUN npm ci
 COPY . .

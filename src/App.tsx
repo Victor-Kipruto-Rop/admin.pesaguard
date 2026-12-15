@@ -2,17 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertCircle, Bell, ChevronDown, ChevronLeft, ChevronRight, Command,
   ExternalLink, Menu, Search, ShieldCheck, X, RefreshCw, ArrowUpRight,
-  Building2, Users, ArrowLeftRight, ShieldAlert, Server, Clock3, CheckCircle2,
+  Building2, Users, ArrowLeftRight, ShieldAlert, Server, Clock3, CheckCircle2, Database,
 } from "lucide-react";
 import { allItems, navigation, type NavItem } from "./data/navigation";
 import { adminApi } from "./lib/api";
+import { AssistedOnboarding, ASSISTED_PATH } from "./assisted/AssistedOnboarding";
 
 type RecordRow = Record<string, unknown>;
 const titleCase = (value: string) => value.replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 const API_READY = Boolean(import.meta.env.VITE_ADMIN_API_BASE_URL);
 
 function App() {
-  const [active, setActive] = useState("dashboard");
+  const [active, setActive] = useState(() => window.location.pathname === ASSISTED_PATH ? "onboarding" : "dashboard");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -39,6 +40,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (active === "onboarding") return;
     let alive = true;
     if (active === "dashboard") {
       setLoading(true);
@@ -62,7 +64,15 @@ function App() {
     return () => { alive = false; };
   }, [active]);
 
+  useEffect(() => {
+    const pop = () => setActive(window.location.pathname === ASSISTED_PATH ? "onboarding" : "dashboard");
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
+
   const navigate = (item: NavItem) => {
+    if (item.slug === "onboarding" && window.location.pathname !== ASSISTED_PATH) window.history.pushState(null, "", ASSISTED_PATH);
+    else if (item.slug !== "onboarding" && window.location.pathname === ASSISTED_PATH) window.history.pushState(null, "", "/");
     setActive(item.slug);
     setMobileOpen(false);
     setError("");
@@ -127,7 +137,7 @@ function App() {
         </div>
       </header>
       <div className="page-wrap">
-        {active === "dashboard" ? <Dashboard overview={overview} loading={loading} error={error} range={range} setRange={setRange} apiState={apiState}/> : <ResourcePage item={current} records={records} loading={loading} error={error} apiConfigured={API_READY}/>}
+        {active === "dashboard" ? <Dashboard overview={overview} loading={loading} error={error} range={range} setRange={setRange} apiState={apiState}/> : active === "onboarding" ? <AssistedOnboarding/> : <ResourcePage item={current} records={records} loading={loading} error={error} apiConfigured={API_READY}/>}
         <footer className="page-footer"><span>© {new Date().getFullYear()} PesaGuard</span><span>Platform administration <b>•</b> Restricted access</span></footer>
       </div>
     </main>

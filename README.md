@@ -52,3 +52,32 @@ Build with Node 22+ and serve the generated `dist/` directory with Nginx. A samp
 - Use step-up authentication and explicit confirmation for high-impact actions.
 - Do not expose secrets, payment credentials, or raw customer-sensitive payloads in the browser.
 - Do not perform money movement, settlement, refund or ledger mutation from this console.
+
+
+## Assisted onboarding operations
+
+The Onboarding Management navigation opens `/assisted-onboarding`. After staff
+sign-in and any existing MFA, use it to assess and convert intake requests,
+assign a representative, maintain administrator invitations, and hand submitted
+applications to another authorized reviewer. The server enforces
+`manage:all_tenants`, case scope, separation of duties, and provisioning eligibility.
+The browser sends the shared secure PesaGuard session cookie and never stores a
+privileged token. An intake approval is not an application approval; an
+application approval is not evidence that workspace provisioning succeeded.
+
+Queues and deep links use the real onboarding API. Use the opaque identifiers
+in `?request=…`, `?case=…`, or `?application=…`. Do not put applicant tracking
+tokens or PII in an operations URL. The browser deploy origin must be in the
+API's exact credentialed CORS and cookie-CSRF allowed origins.
+`VITE_ADMIN_API_BASE_URL` and `VITE_ADMIN_SIGN_IN_URL` are build-time settings;
+set them for preview/staging rather than making a preview call production.
+The reviewed candidate must first be running an API version that exposes the
+assisted staff routes, including `GET /api/v1/auth/onboarding/admin/assisted-access`.
+
+For a staging acceptance check, open a staff deep link with no session (no
+private data), a non-staff session (no controls), and a staff session after MFA
+(queue visible). Use a staging mail sink to convert a request, assign a
+representative, send/resend/revoke an administrator invitation, accept a new
+invitation and submit the shared wizard. Check that the case preparer is blocked
+from review, a different staff reviewer can request corrections, and dashboard
+access stays blocked until independent approval and successful provisioning.
