@@ -406,7 +406,7 @@ function CasePanel({ id, revision, check, select, mutate, busy }: Screen) {
 
 type Correction = { section: string; requested_information: string; responsible_party: string; due_at: string };
 const blankCorrection = (): Correction => ({ section: sections[0], requested_information: "", responsible_party: "applicant", due_at: "" });
-const reviewDecisions = { start_review: "Start review", approve: "Approve", request_information: "Request corrections", reject: "Reject" };
+const reviewDecisions = { start_review: "Start review", approve: "Approve", request_information: "Request corrections", request_verification: "Request supplemental verification", reject: "Reject" };
 type Decision = keyof typeof reviewDecisions;
 function EvidenceRow({ document, application, canReview, busy, mutate }: {
   document: EvidenceDocument; application: Application; canReview: boolean; busy: boolean; mutate: Screen["mutate"];
@@ -472,11 +472,37 @@ function OrganizationVerificationDecision({ application, busy, mutate }: { appli
   </Panel>;
 }
 
+function SupplementalVerification({ application, busy, mutate, canReview }: {
+  application: Application; busy: boolean; mutate: Screen["mutate"]; canReview: boolean;
+}) {
+  const verification = application.supplemental_verification;
+  const [decision, setDecision] = useState<"under_review" | "satisfied" | "rejected" | "">("");
+  const [reason, setReason] = useState("");
+  if (!verification) return null;
+  return <Panel title="Supplemental verification" subtitle="This request is separate from organization verification and final application approval.">
+    <Fields items={[["Status", <Status value={verification.status}/>], ["Requested evidence", verification.requirements.map(label).join(", ")], ["Applicant instructions", verification.customer_message], ["Evidence submitted", date(verification.submitted_at)]]}/>
+    {canReview && ["SUBMITTED", "UNDER_REVIEW"].includes(verification.status) && <form className="assisted-form" onSubmit={event => {
+      event.preventDefault();
+      if (!decision || !reason.trim()) return;
+      void mutate(() => assisted.reviewSupplemental(application.application_reference, verification.id, decision, reason),
+        () => "Supplemental evidence decision recorded. Check the latest application status.", () => { setDecision(""); setReason(""); });
+    }}>
+      <label>Supplemental verification decision<select required value={decision} onChange={event => setDecision(event.target.value as typeof decision)}>
+        <option value="">Select a decision</option>{verification.status === "SUBMITTED" && <option value="under_review">Start evidence review</option>}
+        <option value="satisfied">Accept supplemental evidence</option><option value="rejected">Request replacement evidence</option>
+      </select></label>
+      <label>Applicant-visible explanation<textarea required maxLength={1000} rows={3} value={reason} onChange={event => setReason(event.target.value)}/></label>
+      <button className="button-secondary assisted-primary" disabled={busy || !decision || !reason.trim()}>Save supplemental decision</button>
+    </form>}
+  </Panel>;
+}
+
 function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen) {
   const load = useCallback((signal: AbortSignal) => assisted.application(id, signal), [id]);
   const state = useResource(load, true, check, revision);
   const [decision, setDecision] = useState<Decision | "">("");
   const [reason, setReason] = useState("");
+  const [evidenceTypes, setEvidenceTypes] = useState<string[]>([]);
   const [internal, setInternal] = useState("");
   const [retryConfirmed, setRetryConfirmed] = useState(false);
   const [resolvingCorrection, setResolvingCorrection] = useState("");
@@ -494,17 +520,25 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
     if (decision === "request_information" && corrections.some(row => !row.requested_information.trim() || (row.due_at && !(Date.parse(row.due_at) > Date.now())))) {
       setValidation("Enter each correction and use a future due date if one is provided."); return;
     }
+    if (decision === "request_verification" && !evidenceTypes.length) {
+      setValidation("Choose at least one evidence type."); return;
+    }
     const body = { decision, reason: reason.trim(), internal_reason: internal.trim() || null,
+      ...(decision === "request_verification" ? { evidence_required: evidenceTypes } : {}),
       ...(decision === "request_information" ? { information_requests: corrections.map(row => ({
         section: row.section, requested_information: row.requested_information.trim(), responsible_party: row.responsible_party,
         ...(row.due_at ? { due_at: new Date(row.due_at).toISOString() } : {}),
       })) } : {}) };
     void mutate(() => assisted.review(id, body), () => "Application decision saved. The API determines when the workspace is active.",
-      () => { setDecision(""); setReason(""); setInternal(""); setCorrections([blankCorrection()]); setReviewConfirmed(false); });
+      () => { setDecision(""); setReason(""); setInternal(""); setCorrections([blankCorrection()]); setEvidenceTypes([]); setReviewConfirmed(false); });
   }
   return <Loaded state={state} render={({ application }) => {
     const reviewable = ["SUBMITTED", "UNDER_REVIEW", "ACTION_REQUIRED"].includes(application.status);
-    const decisions = (Object.entries(reviewDecisions) as [Decision, string][]).filter(([key]) => key !== "start_review" || application.status === "SUBMITTED");
+    const canRequestVerification = !!application.supplemental_evidence_types?.length
+      && !["REQUESTED", "SUBMITTED", "UNDER_REVIEW"].includes(application.supplemental_verification?.status || "");
+    const decisions = (Object.entries(reviewDecisions) as [Decision, string][]).filter(([key]) =>
+      (key !== "start_review" || application.status === "SUBMITTED")
+      && (key !== "request_verification" || canRequestVerification));
     return <>
       <Panel title={application.application_reference} subtitle={application.organization_name}>
         <Fields items={[["Method", "Assisted"], ["Current setup step", label(application.current_step)], ["Organization verification", <Status value={application.organization_verification_status}/>], ["Application status", <Status value={application.status}/>], ["Provisioning status", <Status value={application.provisioning_status}/>], ["Submitted", date(application.submitted_at)]]}/>
@@ -527,6 +561,11 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
             </fieldset>)}
             <button type="button" className="button-secondary" disabled={corrections.length >= 20} onClick={() => setCorrections(rows => [...rows, blankCorrection()])}>Add another correction</button>
           </>}
+          {decision === "request_verification" && <fieldset className="assisted-form"><legend>Required supplemental evidence</legend>
+            {application.supplemental_evidence_types?.map(kind => <label className="assisted-check" key={kind}>
+              <input type="checkbox" checked={evidenceTypes.includes(kind)} onChange={event => setEvidenceTypes(before => event.target.checked ? [...before, kind] : before.filter(value => value !== kind))}/>{label(kind)}
+            </label>)}
+          </fieldset>}
           {validation && <Notice error>{validation}</Notice>}
           {(decision === "approve" || decision === "reject") && <label className="assisted-check"><input type="checkbox" required checked={reviewConfirmed} onChange={event => setReviewConfirmed(event.target.checked)}/> Confirm {reviewDecisions[decision].toLowerCase()} for {id}</label>}
           <button className={"button-secondary " + (decision === "reject" ? "assisted-danger" : "assisted-primary")} disabled={busy || !decision}>Save review decision</button>
@@ -537,6 +576,7 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
             <EvidenceRow key={document.id} document={document} application={application} canReview={reviewable || application.status === "APPROVED"} busy={busy} mutate={mutate}/>)}</ol> :
             <p className="assisted-muted">No current evidence has been submitted for this application.</p>}
       </Panel>
+      <SupplementalVerification application={application} canReview={reviewable} busy={busy} mutate={mutate}/>
       <OrganizationVerificationDecision application={application} busy={busy} mutate={mutate}/>
       {!!application.information_requests?.length && <Panel title="Correction history">
         <ol className="assisted-history">{application.information_requests.map(row => <li key={row.id}>

@@ -22,6 +22,8 @@ export type Application = {
   current_step: string; organization_verification_status: string;
   submitted_at: string | null; created_at: string;
   evidence_documents?: EvidenceDocument[];
+  supplemental_evidence_types?: string[];
+  supplemental_verification?: { id: string; status: string; requirements: string[]; customer_message: string; submitted_at: string | null } | null;
   organization_verification_review?: { job_id: string; status: "review_required" } | null;
   information_requests: { id: string; section: string; status: string; requested_information: string; responsible_party: string; due_at: string | null; response?: string | null }[];
 };
@@ -69,6 +71,8 @@ export const assisted = {
     adminRequest<{ status: string }>("/api/v1/auth/review/onboarding-verification/" + id(job) + applicationScope(application), {
       method: "POST", body: JSON.stringify({ decision, reason: reason.trim() }), headers: { "Idempotency-Key": operationId },
     }),
+  reviewSupplemental: (application: string, request: string, decision: "under_review" | "satisfied" | "rejected", reason: string) =>
+    change<{ status: string }>("/verification-requests/" + id(request) + "/review" + applicationScope(application), "POST", { decision, reason: reason.trim() }),
   provisioning: (org: string, ref: string, signal?: AbortSignal) => get<Provisioning>("/organizations/" + id(org) + "/provisioning?method=ASSISTED&application_reference=" + id(ref), signal),
   retry: (org: string, ref: string) => change<Provisioning>("/organizations/" + id(org) + "/provisioning/retry?method=ASSISTED&application_reference=" + id(ref)),
 };
@@ -85,6 +89,10 @@ export function errorCopy(result: ApiResult<unknown>) {
     document_not_found: "The current document could not be found on this assisted application.",
     document_review_not_allowed: "Document verification is closed for this application.",
     document_not_reviewable: "This document cannot be reviewed in its current state.",
+    invalid_verification_requirements: "Choose at least one supported evidence type.",
+    further_verification_already_open: "This application already has an open supplemental verification request.",
+    verification_request_not_reviewable: "This request is no longer open for review or has not yet been submitted.",
+    verification_evidence_changed: "Required evidence changed after submission. Review the current files before taking another decision.",
     further_verification_pending: "Complete the additional verification requirements before approval.",
     application_not_reviewable: "This application moved to a different status. Refresh before making another decision.",
     assisted_case_unavailable: "The linked assisted case is no longer available for review.",
