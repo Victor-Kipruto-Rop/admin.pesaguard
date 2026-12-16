@@ -31,7 +31,7 @@ const applicationStates = ["DRAFT", "INVITED", "IN_PROGRESS", "SUBMITTED", "UNDE
 const requestStates = [...Object.keys(requestTransitions), "REJECTED", "CLOSED", "DUPLICATE", "SPAM", "CONVERTED_TO_CASE"];
 const sections = ["business_information", "organization_details", "ownership_contacts", "documents", "mpesa", "security_access", "review"];
 type Check = (result: ApiResult<unknown>) => void;
-type Resource<T> = { data?: T; error?: string; pending: boolean };
+type Resource<T> = { data?: T; error?: string; pending: boolean; revision?: number };
 const empty = { pending: true };
 
 function useResource<T>(loader: (signal: AbortSignal) => Promise<ApiResult<T>>, enabled: boolean, check: Check, revision: number): Resource<T> {
@@ -43,11 +43,11 @@ function useResource<T>(loader: (signal: AbortSignal) => Promise<ApiResult<T>>, 
     void loader(controller.signal).then(result => {
       if (controller.signal.aborted) return;
       check(result);
-      setState(result.data ? { data: result.data, pending: false } : { error: errorCopy(result), pending: false });
+      setState(result.data ? { data: result.data, pending: false, revision } : { error: errorCopy(result), pending: false, revision });
     });
     return () => controller.abort();
   }, [loader, enabled, check, revision]);
-  return state;
+  return enabled && state.revision === revision ? state : empty;
 }
 
 function Panel({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
@@ -103,6 +103,7 @@ export function AssistedOnboarding() {
   const [pendingAction, setPendingAction] = useState(false);
   const inFlight = useRef(false);
   const selectionKey = selection.tab + "/" + selection.id;
+  const currentSelection = useRef(selectionKey);
   const check = useCallback<Check>(result => {
     if (result.status === 401) setAuthBlock({ kind: "session", message: "Sign in again with your PesaGuard staff account and complete any required MFA." });
     // A workflow's individual 403 may be contextual (e.g. a stale assignee); the
@@ -119,11 +120,17 @@ export function AssistedOnboarding() {
     const query = new URLSearchParams(id ? { [inputKey[tab]]: id } : tab === "requests" ? {} : { tab });
     const queryText = query.toString();
     window.history.pushState(null, "", ASSISTED_PATH + (queryText ? "?" + queryText : ""));
+    currentSelection.current = tab + "/" + id;
     setSelection({ tab, id });
     setActionMessage(undefined);
   };
   useEffect(() => {
-    const pop = () => { setSelection(readSelection()); setActionMessage(undefined); };
+    const pop = () => {
+      const next = readSelection();
+      currentSelection.current = next.tab + "/" + next.id;
+      setSelection(next);
+      setActionMessage(undefined);
+    };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, []);
@@ -141,20 +148,22 @@ export function AssistedOnboarding() {
         return;
       }
       const value = result.data;
-      done?.(value);
-      setActionMessage({ selection: selectionKey, error: false, text: success(value) });
+      if (currentSelection.current === selectionKey) {
+        done?.(value);
+        setActionMessage({ selection: currentSelection.current, error: false, text: success(value) });
+      }
       setRevision(current => current + 1);
     } finally {
       inFlight.current = false;
       setPendingAction(false);
     }
   }
-  const authorized = !authBlock && !!gate.data;
+  const authorized = !authBlock && gate.data?.allowed === true;
   return <div className="page-content assisted"><div className="assisted-layout">
     <div className="page-heading"><div><div className="eyebrow">ONBOARDING OPERATIONS</div><h1>Assisted onboarding</h1><p>Assess requests, coordinate preparation and independently review submitted applications.</p></div>
       <button className="button-secondary" onClick={refresh} disabled={pendingAction}>Refresh</button></div>
     {authBlock && <Notice error>{authBlock.message} {authBlock.kind === "session" && <a href={signIn} target="_blank" rel="noopener noreferrer">Open staff sign-in</a>}</Notice>}
-    {!authBlock && !authorized && (gate.pending ? <Notice>Checking staff access…</Notice> : <Notice error>{gate.error}</Notice>)}
+    {!authBlock && !authorized && (gate.pending ? <Notice>Checking staff access…</Notice> : <Notice error>{gate.error || "The API did not confirm staff access. Check your staff session and try again."}</Notice>)}
     {authorized && <>
       <nav className="assisted-tabs" aria-label="Assisted onboarding queues">{(Object.entries(tabLabels) as [Tab, string][]).map(([tab, name]) =>
         <button key={tab} className="button-secondary" aria-current={selection.tab === tab ? "page" : undefined} onClick={() => onSelect(tab)} disabled={pendingAction}>{name}</button>)}</nav>
