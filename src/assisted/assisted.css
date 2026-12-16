@@ -161,3 +161,6 @@
 @media (prefers-reduced-motion: reduce) {
   .assisted, .assisted * { scroll-behavior: auto; animation: none; transition: none; }
 }
+
+.assisted-secured-records { display: grid; gap: inherit; min-width: 0; }
+.assisted-secured-records[hidden] { display: none !important; }

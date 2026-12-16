@@ -31,7 +31,7 @@ export const PAGE_SIZE = 20;
 export const adminPath = "/api/v1/auth/onboarding/admin";
 const id = (value: string) => encodeURIComponent(value);
 const page = (offset: number, status = "") => new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE), ...(status ? { status } : {}) });
-const get = <T>(path: string, signal?: AbortSignal) => adminRequest<T>(adminPath + path, { signal });
+const get = <T>(path: string, signal?: AbortSignal) => adminRequest<T>(adminPath + path, { signal, cache: "no-store" });
 const change = <T>(path: string, method = "POST", body: Record<string, unknown> = {}, headers?: Record<string, string>): Promise<ApiResult<T>> =>
   adminRequest<T>(adminPath + path, { method, body: JSON.stringify(body), headers });
 export const assisted = {

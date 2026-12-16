@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { ApiResult } from "../lib/api";
 import { assisted, errorCopy, label, PAGE_SIZE, type Intake, type Case, type Application, type Invitation, type Match, type Queue } from "./api";
 import "./assisted.css";
@@ -102,20 +103,71 @@ export function AssistedOnboarding() {
   const [actionMessage, setActionMessage] = useState<{ selection: string; text: string; error: boolean }>();
   const [pendingAction, setPendingAction] = useState(false);
   const inFlight = useRef(false);
+  const gateInFlight = useRef(true);
+  const recheckQueued = useRef(false);
+  const [retainedAccess, setRetainedAccess] = useState(false);
+  const [accessShielded, setAccessShielded] = useState(false);
   const selectionKey = selection.tab + "/" + selection.id;
   const currentSelection = useRef(selectionKey);
   const check = useCallback<Check>(result => {
-    if (result.status === 401) setAuthBlock({ kind: "session", message: "Sign in again with your PesaGuard staff account and complete any required MFA." });
+    if (result.status === 401) {
+      setRetainedAccess(false);
+      setActionMessage(undefined);
+      setAuthBlock({ kind: "session", message: "Sign in again with your PesaGuard staff account and complete any required MFA." });
+    }
     // A workflow's individual 403 may be contextual (e.g. a stale assignee); the
     // platform capability probe is responsible for hiding the entire workspace.
   }, []);
   const gateLoader = assisted.access;
   const gateCheck = useCallback<Check>(result => {
+    gateInFlight.current = false;
     check(result);
-    if (result.status === 403) setAuthBlock({ kind: "forbidden", message: "This workspace requires a platform account with the manage:all_tenants permission. If MFA is required, complete it in the staff sign-in flow." });
+    const allowed = !result.error && result.data !== null
+      && (result.data as { allowed?: unknown }).allowed === true;
+    setRetainedAccess(allowed);
+    if (allowed) {
+      // Never reveal the previous record snapshot after focus or restoration.
+      setRevision(value => value + 1);
+    } else {
+      setActionMessage(undefined);
+      if (result.status === 403 || (result.data as { allowed?: unknown } | null)?.allowed === false) {
+        setAuthBlock({ kind: "forbidden", message: "This workspace requires a platform account with the manage:all_tenants permission. If MFA is required, complete it in the staff sign-in flow." });
+      }
+    }
+    setAccessShielded(document.visibilityState === "hidden");
   }, [check]);
   const gate = useResource(gateLoader, true, gateCheck, gateRevision);
-  const refresh = () => { setAuthBlock(undefined); setGateRevision(value => value + 1); setRevision(value => value + 1); };
+  const refresh = useCallback(() => {
+    if (document.visibilityState === "hidden" || gateInFlight.current) return;
+    setAccessShielded(true);
+    if (inFlight.current) {
+      // Hide the record, but do not abort the write or unmount its form.
+      recheckQueued.current = true;
+      return;
+    }
+    recheckQueued.current = false;
+    gateInFlight.current = true;
+    setAuthBlock(undefined);
+    setGateRevision(value => value + 1);
+  }, []);
+  useEffect(() => {
+    const changeVisibility = () => {
+      if (document.visibilityState === "hidden") flushSync(() => setAccessShielded(true));
+      else refresh();
+    };
+    // Keep cached UI concealed even before the next document activation.
+    const hide = () => flushSync(() => setAccessShielded(true));
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", changeVisibility);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", changeVisibility);
+    };
+  }, [refresh]);
   const onSelect = (tab: Tab, id = "") => {
     const query = new URLSearchParams(id ? { [inputKey[tab]]: id } : tab === "requests" ? {} : { tab });
     const queryText = query.toString();
@@ -135,7 +187,7 @@ export function AssistedOnboarding() {
     return () => window.removeEventListener("popstate", pop);
   }, []);
   async function mutate<T>(operation: () => Promise<ApiResult<T>>, success: (value: T) => string, done?: (value: T) => void) {
-    if (inFlight.current) return;
+    if (inFlight.current || gateInFlight.current || recheckQueued.current || accessShielded || authBlock) return;
     inFlight.current = true;
     setPendingAction(true);
     setActionMessage(undefined);
@@ -144,7 +196,7 @@ export function AssistedOnboarding() {
       check(result);
       if (result.error || !result.data) {
         setActionMessage({ selection: selectionKey, error: true, text: errorCopy(result) });
-        if (result.status === 409 || (result.status && result.status >= 500)) setRevision(value => value + 1);
+        if (!recheckQueued.current && (result.status === 409 || (result.status && result.status >= 500))) setRevision(value => value + 1);
         return;
       }
       const value = result.data;
@@ -152,19 +204,22 @@ export function AssistedOnboarding() {
         done?.(value);
         setActionMessage({ selection: currentSelection.current, error: false, text: success(value) });
       }
-      setRevision(current => current + 1);
+      if (!recheckQueued.current) setRevision(current => current + 1);
     } finally {
       inFlight.current = false;
       setPendingAction(false);
+      if (recheckQueued.current) refresh();
     }
   }
-  const authorized = !authBlock && gate.data?.allowed === true;
+  const accessPending = gate.pending || accessShielded;
+  const authorized = !authBlock && !accessPending && gate.data?.allowed === true;
+  const keepMounted = authorized || (!authBlock && retainedAccess && accessPending);
   return <div className="page-content assisted"><div className="assisted-layout">
     <div className="page-heading"><div><div className="eyebrow">ONBOARDING OPERATIONS</div><h1>Assisted onboarding</h1><p>Assess requests, coordinate preparation and independently review submitted applications.</p></div>
-      <button className="button-secondary" onClick={refresh} disabled={pendingAction}>Refresh</button></div>
+      <button className="button-secondary" onClick={refresh} disabled={pendingAction || gate.pending}>Refresh</button></div>
     {authBlock && <Notice error>{authBlock.message} {authBlock.kind === "session" && <a href={signIn} target="_blank" rel="noopener noreferrer">Open staff sign-in</a>}</Notice>}
-    {!authBlock && !authorized && (gate.pending ? <Notice>Checking staff access…</Notice> : <Notice error>{gate.error || "The API did not confirm staff access. Check your staff session and try again."}</Notice>)}
-    {authorized && <>
+    {!authBlock && !authorized && (accessPending ? <Notice>{pendingAction ? "Finishing the current change before checking staff access…" : "Checking staff access…"}</Notice> : <Notice error>{gate.error || "The API did not confirm staff access. Check your staff session and try again."}</Notice>)}
+    {keepMounted && <div className="assisted-secured-records" hidden={!authorized} inert={!authorized} aria-hidden={!authorized || undefined}>
       <nav className="assisted-tabs" aria-label="Assisted onboarding queues">{(Object.entries(tabLabels) as [Tab, string][]).map(([tab, name]) =>
         <button key={tab} className="button-secondary" aria-current={selection.tab === tab ? "page" : undefined} onClick={() => onSelect(tab)} disabled={pendingAction}>{name}</button>)}</nav>
       {actionMessage?.selection === selectionKey && <Notice error={actionMessage.error}>{actionMessage.text}</Notice>}
@@ -174,7 +229,7 @@ export function AssistedOnboarding() {
         {selection.tab === "cases" && <CasePanel key={selectionKey} id={selection.id} revision={revision} check={check} select={onSelect} mutate={mutate} busy={pendingAction}/>}
         {selection.tab === "applications" && <ApplicationPanel key={selectionKey} id={selection.id} revision={revision} check={check} select={onSelect} mutate={mutate} busy={pendingAction}/>}
       </> : <QueuePanel key={selection.tab} tab={selection.tab} revision={revision} check={check} select={onSelect}/>}
-    </>}
+    </div>}
   </div></div>;
 }
 
