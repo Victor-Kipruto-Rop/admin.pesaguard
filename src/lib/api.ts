@@ -1,5 +1,9 @@
 const API_BASE = (import.meta.env.VITE_ADMIN_API_BASE_URL || "").replace(/\/$/, "");
 
+export function adminApiUrl(path: string) {
+  return API_BASE && path.startsWith("/api/v1/") ? API_BASE + path : "";
+}
+
 export type ApiResult<T> = { data: T | null; error: string | null; configured: boolean; status?: number; code?: string };
 
 export async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {

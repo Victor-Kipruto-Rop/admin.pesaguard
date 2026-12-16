@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ApiResult } from "../lib/api";
-import { assisted, errorCopy, label, PAGE_SIZE, type Intake, type Case, type Application, type Invitation, type Match, type Queue } from "./api";
+import { assisted, errorCopy, label, PAGE_SIZE, type Intake, type Case, type Application, type EvidenceDocument, type Invitation, type Match, type Queue } from "./api";
 import "./assisted.css";
 
 export const ASSISTED_PATH = "/assisted-onboarding";
@@ -408,6 +408,70 @@ type Correction = { section: string; requested_information: string; responsible_
 const blankCorrection = (): Correction => ({ section: sections[0], requested_information: "", responsible_party: "applicant", due_at: "" });
 const reviewDecisions = { start_review: "Start review", approve: "Approve", request_information: "Request corrections", reject: "Reject" };
 type Decision = keyof typeof reviewDecisions;
+function EvidenceRow({ document, application, canReview, busy, mutate }: {
+  document: EvidenceDocument; application: Application; canReview: boolean; busy: boolean; mutate: Screen["mutate"];
+}) {
+  const [decision, setDecision] = useState<"verify" | "request_reupload" | "">("");
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const url = assisted.evidenceDownload(application.organization_id, application.application_reference, document.id);
+  const reviewableDocument = canReview && ["UPLOADED", "UNDER_REVIEW", "REUPLOAD_REQUIRED", "REJECTED"].includes(document.verification_status);
+  return <li>
+    <div><strong>{label(document.document_type)}</strong> · <Status value={document.verification_status}/>
+      <p>{document.file_name} · Version {document.version} · {date(document.uploaded_at)}</p>
+      {document.rejection_reason && <p>{document.rejection_reason}</p>}
+      <div className="assisted-actions">
+        {url && <a className="button-secondary" href={url} target="_blank" rel="noopener noreferrer">Download evidence for staff review</a>}
+        {reviewableDocument && !decision && <button type="button" className="button-secondary" disabled={busy} onClick={() => setDecision("verify")}>Review document</button>}
+      </div>
+      {reviewableDocument && decision && <form className="assisted-form" onSubmit={event => {
+        event.preventDefault();
+        if (!confirmed || (decision === "request_reupload" && !reason.trim())) return;
+        void mutate(() => assisted.reviewEvidence(application.application_reference, document.id, decision, reason, crypto.randomUUID()),
+          value => value.status === "VERIFIED" ? "Document verified. This does not approve or activate the workspace." : "Replacement requested.",
+          () => { setDecision(""); setReason(""); setConfirmed(false); });
+      }}>
+        <label>Document decision<select value={decision} onChange={event => { setDecision(event.target.value as "verify" | "request_reupload"); setConfirmed(false); }}>
+          <option value="verify">Verify document</option><option value="request_reupload">Request replacement</option>
+        </select></label>
+        <label>{decision === "request_reupload" ? "Reason for replacement" : "Reviewer note (optional)"}<textarea required={decision === "request_reupload"} maxLength={1000} rows={2} value={reason} onChange={event => setReason(event.target.value)}/></label>
+        <label className="assisted-check"><input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/>I reviewed this document and confirm the decision.</label>
+        <div className="assisted-actions">
+          <button className="button-secondary assisted-primary" disabled={busy || !confirmed || (decision === "request_reupload" && !reason.trim())}>Save document decision</button>
+          <button type="button" className="button-secondary" disabled={busy} onClick={() => { setDecision(""); setReason(""); setConfirmed(false); }}>Cancel</button>
+        </div>
+      </form>}
+    </div>
+  </li>;
+}
+
+function OrganizationVerificationDecision({ application, busy, mutate }: { application: Application; busy: boolean; mutate: Screen["mutate"] }) {
+  const [decision, setDecision] = useState<"approve" | "reject" | "">("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [reason, setReason] = useState("");
+  const job = application.organization_verification_review;
+  if (!job || job.status !== "review_required") return null;
+  const canApprove = Boolean(application.evidence_documents?.length)
+    && application.evidence_documents?.every(document => document.verification_status === "VERIFIED");
+  return <Panel title="Organization verification decision" subtitle="Record the independent organization evidence decision. A separate canonical application approval is still required.">
+    {!canApprove && <Notice>Review the current evidence before approving organization verification.</Notice>}
+    <form className="assisted-form" onSubmit={event => {
+      event.preventDefault();
+      if (!decision || !confirmed || !reason.trim() || (decision === "approve" && !canApprove)) return;
+      void mutate(() => assisted.decideOrganizationVerification(application.application_reference, job.job_id, decision, reason, crypto.randomUUID()),
+        value => value.status === "verified" ? "Organization verification accepted. Check the separate application and provisioning status." : "Organization verification was not accepted.",
+        () => { setDecision(""); setReason(""); setConfirmed(false); });
+    }}>
+      <label>Organization verification decision<select required value={decision} onChange={event => { setDecision(event.target.value as "approve" | "reject" | ""); setConfirmed(false); }}>
+        <option value="">Select a decision</option><option value="approve" disabled={!canApprove}>Accept verification</option><option value="reject">Reject verification</option>
+      </select></label>
+      <label>Applicant-visible reason<textarea required maxLength={1000} rows={3} value={reason} onChange={event => setReason(event.target.value)}/></label>
+      <label className="assisted-check"><input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/>Confirm this organization verification decision.</label>
+      <button className="button-secondary assisted-primary" disabled={busy || !decision || !confirmed || (decision === "approve" && !canApprove)}>Save organization verification</button>
+    </form>
+  </Panel>;
+}
+
 function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen) {
   const load = useCallback((signal: AbortSignal) => assisted.application(id, signal), [id]);
   const state = useResource(load, true, check, revision);
@@ -415,6 +479,7 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
   const [reason, setReason] = useState("");
   const [internal, setInternal] = useState("");
   const [retryConfirmed, setRetryConfirmed] = useState(false);
+  const [resolvingCorrection, setResolvingCorrection] = useState("");
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [corrections, setCorrections] = useState<Correction[]>([blankCorrection()]);
   const [validation, setValidation] = useState("");
@@ -466,9 +531,26 @@ function ApplicationPanel({ id, revision, check, select, mutate, busy }: Screen)
           {(decision === "approve" || decision === "reject") && <label className="assisted-check"><input type="checkbox" required checked={reviewConfirmed} onChange={event => setReviewConfirmed(event.target.checked)}/> Confirm {reviewDecisions[decision].toLowerCase()} for {id}</label>}
           <button className={"button-secondary " + (decision === "reject" ? "assisted-danger" : "assisted-primary")} disabled={busy || !decision}>Save review decision</button>
         </form></Panel>}
+      <Panel title="Organization evidence" subtitle="Privately review the current submitted documents. Document verification is separate from application approval.">
+        {application.evidence_documents === undefined ? <Notice error>The API does not provide scoped document review for this application.</Notice> :
+          application.evidence_documents.length ? <ol className="assisted-history">{application.evidence_documents.map(document =>
+            <EvidenceRow key={document.id} document={document} application={application} canReview={reviewable || application.status === "APPROVED"} busy={busy} mutate={mutate}/>)}</ol> :
+            <p className="assisted-muted">No current evidence has been submitted for this application.</p>}
+      </Panel>
+      <OrganizationVerificationDecision application={application} busy={busy} mutate={mutate}/>
       {!!application.information_requests?.length && <Panel title="Correction history">
         <ol className="assisted-history">{application.information_requests.map(row => <li key={row.id}>
-          <div><strong>{label(row.section)}</strong> · <Status value={row.status}/><p>{row.requested_information}</p>{row.response && <p>Response: {row.response}</p>}</div><span>{label(row.responsible_party)} · {date(row.due_at)}</span>
+          <div><strong>{label(row.section)}</strong> · <Status value={row.status}/><p>{row.requested_information}</p>{row.response && <p>Response: {row.response}</p>}
+            {reviewable && row.status === "responded" && (resolvingCorrection === row.id ?
+              <form className="assisted-actions" onSubmit={event => {
+                event.preventDefault();
+                void mutate(() => assisted.resolveCorrection(id, row.id), () => "Correction response marked resolved.", () => setResolvingCorrection(""));
+              }}>
+                <button className="button-secondary assisted-primary" disabled={busy}>Confirm resolution</button>
+                <button type="button" className="button-secondary" disabled={busy} onClick={() => setResolvingCorrection("")}>Cancel</button>
+              </form> :
+              <button type="button" className="button-secondary" disabled={busy} onClick={() => setResolvingCorrection(row.id)}>Resolve correction response</button>)}
+          </div><span>{label(row.responsible_party)} · {date(row.due_at)}</span>
         </li>)}</ol></Panel>}
       <Panel title="Workspace provisioning" subtitle="Only the exact application’s provisioning record is shown.">
         <Loaded state={provisioning} render={data => {

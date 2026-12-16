@@ -1,4 +1,4 @@
-import { adminRequest, type ApiResult } from "../lib/api";
+import { adminRequest, adminApiUrl, type ApiResult } from "../lib/api";
 
 export type Queue<T> = { items: T[]; total: number; status_counts?: Record<string, number> };
 export type Intake = {
@@ -12,11 +12,17 @@ export type Case = {
   invitation_id: string | null; invitation_status?: string | null; application_reference?: string | null;
   status: string; created_at: string; updated_at: string; details?: Record<string, unknown>;
 };
+export type EvidenceDocument = {
+  id: string; document_type: string; file_name: string; version: number;
+  uploaded_at: string; verification_status: string; rejection_reason: string | null;
+};
 export type Application = {
   application_reference: string; assisted_case_id: string | null; organization_id: string;
   organization_name: string; method: string; status: string; provisioning_status: string;
   current_step: string; organization_verification_status: string;
   submitted_at: string | null; created_at: string;
+  evidence_documents?: EvidenceDocument[];
+  organization_verification_review?: { job_id: string; status: "review_required" } | null;
   information_requests: { id: string; section: string; status: string; requested_information: string; responsible_party: string; due_at: string | null; response?: string | null }[];
 };
 export type Invitation = { id: string; email: string; role: string; status: string; provider_status: string; expires_at: string };
@@ -31,6 +37,7 @@ export const PAGE_SIZE = 20;
 export const adminPath = "/api/v1/auth/onboarding/admin";
 const id = (value: string) => encodeURIComponent(value);
 const page = (offset: number, status = "") => new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE), ...(status ? { status } : {}) });
+const applicationScope = (reference: string) => "?method=ASSISTED&application_reference=" + id(reference);
 const get = <T>(path: string, signal?: AbortSignal) => adminRequest<T>(adminPath + path, { signal, cache: "no-store" });
 const change = <T>(path: string, method = "POST", body: Record<string, unknown> = {}, headers?: Record<string, string>): Promise<ApiResult<T>> =>
   adminRequest<T>(adminPath + path, { method, body: JSON.stringify(body), headers });
@@ -52,6 +59,16 @@ export const assisted = {
   applications: (offset: number, status: string, signal?: AbortSignal) => get<Queue<Application>>("/applications?" + page(offset, status) + "&method=ASSISTED&scope=staff_assisted", signal),
   application: (key: string, signal?: AbortSignal) => get<{ application: Application }>("/applications/" + id(key), signal),
   review: (key: string, body: Record<string, unknown>) => change<{ application_status: string }>("/applications/" + id(key) + "/review?method=ASSISTED", "POST", body),
+  resolveCorrection: (application: string, request: string) =>
+    change<{ information_request: { status: string } }>("/information-requests/" + id(request) + "/resolve" + applicationScope(application), "POST", { resolution: "resolved" }),
+  evidenceDownload: (organization: string, application: string, document: string) =>
+    adminApiUrl(adminPath + "/organizations/" + id(organization) + "/documents/" + id(document) + "/download" + applicationScope(application)),
+  reviewEvidence: (application: string, document: string, decision: "verify" | "request_reupload", reason: string, operationId: string) =>
+    change<{ status: string }>("/documents/" + id(document) + "/review" + applicationScope(application), "POST", { decision, reason: reason.trim() }, { "Idempotency-Key": operationId }),
+  decideOrganizationVerification: (application: string, job: string, decision: "approve" | "reject", reason: string, operationId: string) =>
+    adminRequest<{ status: string }>("/api/v1/auth/review/onboarding-verification/" + id(job) + applicationScope(application), {
+      method: "POST", body: JSON.stringify({ decision, reason: reason.trim() }), headers: { "Idempotency-Key": operationId },
+    }),
   provisioning: (org: string, ref: string, signal?: AbortSignal) => get<Provisioning>("/organizations/" + id(org) + "/provisioning?method=ASSISTED&application_reference=" + id(ref), signal),
   retry: (org: string, ref: string) => change<Provisioning>("/organizations/" + id(org) + "/provisioning/retry?method=ASSISTED&application_reference=" + id(ref)),
 };
@@ -62,6 +79,12 @@ export function label(value: string) {
 export function errorCopy(result: ApiResult<unknown>) {
   const messages: Record<string, string> = {
     reviewer_separation_of_duties: "A different platform reviewer must make this decision. Staff who prepared the case, assigned it, or previously worked on it cannot review their own work.",
+    information_request_not_responded: "Only a current applicant or representative response can be marked resolved.",
+    information_request_not_reviewable: "This application is no longer open for correction review.",
+    information_request_not_found: "The correction is not part of this assisted application.",
+    document_not_found: "The current document could not be found on this assisted application.",
+    document_review_not_allowed: "Document verification is closed for this application.",
+    document_not_reviewable: "This document cannot be reviewed in its current state.",
     further_verification_pending: "Complete the additional verification requirements before approval.",
     application_not_reviewable: "This application moved to a different status. Refresh before making another decision.",
     assisted_case_unavailable: "The linked assisted case is no longer available for review.",
