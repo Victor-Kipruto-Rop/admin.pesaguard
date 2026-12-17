@@ -166,6 +166,8 @@ These are unresolved production release blockers, not passing integration checks
 
 ### Stage the Admin and Core release together
 
+For the staging reviewer rollout, include [Core PR #172](https://github.com/Victor-Kipruto-Rop/api.pesaguard/pull/172) with the Admin Core changes. It fixes password sign-in when `PESAGUARD_MFA_POLICY` is configured; keep the policy and MFA in place. Confirm the Core image digest and build revision separately. The health page reports a configured release label, which may not identify a commit.
+
 1. Verify that the Admin build targets the intended environment. Set the **build-time**
    `VITE_PESAGUARD_API_BASE_URL` to its exact HTTPS API origin. The active client does
    not read `VITE_ADMIN_API_BASE_URL`. Never mix a staging Admin build and production
@@ -192,3 +194,7 @@ These are unresolved production release blockers, not passing integration checks
    authorized reviewer can review the submitted evidence and record the decision.
    Keep sandbox providers and test data isolated; test accounts must not access the
    separate production environment.
+   For a submission accepted before any reviewer was available, use the exact
+   application reference after adding the reviewer. Verify the existing submission
+   appears without resubmitting. An accepted application is not evidence that a
+   reviewer email was queued or delivered.
