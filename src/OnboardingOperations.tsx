@@ -2426,7 +2426,7 @@ export function OnboardingApplicationsPage({
                       <form className="onboarding-action-form" onSubmit={(event) => void submitDecision(event)}>
                         <label>
                           <span>Decision</span>
-                          <select value={decision} onChange={(event) => setDecision(event.target.value)}>
+                          <select aria-label="Decision" value={decision} onChange={(event) => setDecision(event.target.value)}>
                             <option value="">Choose a decision</option>
                             {decisions.map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
                           </select>
