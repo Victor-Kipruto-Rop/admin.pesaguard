@@ -55,7 +55,7 @@ for (let index = 0; index < protectedReads.length; index += 4) {
 for (const [path, method, requiredHeaders] of [
   ["/api/v1/admin/session", "GET", ["authorization"]],
   ["/api/v1/auth/login", "POST", ["content-type"]],
-  ["/api/v1/auth/onboarding/admin/applications", "POST", ["authorization", "content-type", "idempotency-key"]],
+  ["/api/v1/auth/onboarding/admin/applications/PG-20000101-000000000000/review", "POST", ["authorization", "content-type", "idempotency-key"]],
 ]) {
   await check(`OPTIONS ${method} ${path}`, new URL(path, base), {
     method: "OPTIONS",
