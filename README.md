@@ -163,3 +163,32 @@ nonzero for missing routes or invalid credentialed CORS. Override
 Live checker result on 2026-12-07: session, overview, and services each returned
 404 without credentialed admin-origin CORS; the admin preflight returned 403.
 These are unresolved production release blockers, not passing integration checks.
+
+### Stage the Admin and Core release together
+
+1. Verify that the Admin build targets the intended environment. Set the **build-time**
+   `VITE_PESAGUARD_API_BASE_URL` to its exact HTTPS API origin. The active client does
+   not read `VITE_ADMIN_API_BASE_URL`. Never mix a staging Admin build and production
+   API credentials. Deploy the built `dist/` with SPA routing for deep links.
+2. On the matching Core deployment, preserve the existing origins in
+   `PESAGUARD_CORS_ALLOWED_ORIGINS` and include the exact HTTPS Admin origin (no
+   trailing slash). Never use a wildcard. Reload the Core service using the
+   environment's approved release process, not by editing a live container.
+3. Run this before using a real reviewer account (set both values to verified
+   addresses from the **same** environment):
+
+   ```sh
+   VITE_PESAGUARD_API_BASE_URL=https://api.pesaguard.co.ke \
+     PESAGUARD_ADMIN_ORIGIN=https://admin.pesaguard.co.ke npm run check:api
+   ```
+
+   A protected route should return 401/403 without credentials, with the exact
+   credentialed CORS headers; the sign-in and mutation preflights must also pass.
+   The check sends only GET and OPTIONS. It does not provision accounts or send mail.
+4. On staging, sign in as a separately provisioned Super Admin with verified email
+   and session MFA. Use a different account to fill a synthetic tenant application.
+   Verify that the draft is absent from formal review, then submit it and check the
+   exact reference appears. Verify that an applicant cannot approve and that the
+   authorized reviewer can review the submitted evidence and record the decision.
+   Keep sandbox providers and test data isolated; test accounts must not access the
+   separate production environment.
