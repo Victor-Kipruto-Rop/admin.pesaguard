@@ -3,7 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build
+ARG VITE_PESAGUARD_API_BASE_URL=https://api.pesaguard.co.ke
+RUN node -e 'const s=process.argv[1]; const u=new URL(s); if(u.protocol!=="https:" || s!==u.origin) throw new Error("VITE_PESAGUARD_API_BASE_URL must be an exact HTTPS origin")' "$VITE_PESAGUARD_API_BASE_URL" && npm run build
 
 FROM nginx:1.27-alpine AS runtime
 COPY nginx.conf /etc/nginx/conf.d/default.conf
