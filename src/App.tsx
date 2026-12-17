@@ -124,6 +124,12 @@ type PageState<T> =
   | { kind: "ready"; data: T }
   | { kind: "error"; message: string; status: number };
 
+type HealthPage = "services" | "database-health" | "api-health" | "broker-connectivity";
+
+function isHealthPage(page: AdminPage): page is HealthPage {
+  return page === "services" || page === "database-health" || page === "api-health" || page === "broker-connectivity";
+}
+
 type NavItem = {
   label: string;
   page?: AdminPage;
@@ -283,10 +289,11 @@ const navigation: NavSection[] = [
     icon: HeartPulse,
     items: [
       { page: "services", label: "Service Status" },
-      { label: "Database Health" },
+      { page: "database-health", label: "Database Health" },
+      { page: "broker-connectivity", label: "Broker Connectivity" },
+      { page: "api-health", label: "API Health" },
       { label: "Queue Monitoring" },
       { label: "Worker Health" },
-      { label: "API Health" },
     ],
   },
   {
@@ -490,6 +497,9 @@ const pagePaths: Record<AdminPage, string> = {
   risk: "/risk",
   ingestion: "/ingestion",
   services: "/services",
+  "database-health": "/services/database",
+  "api-health": "/services/api",
+  "broker-connectivity": "/services/brokers",
   "email-studio": "/email-studio",
   "email-template-previews": "/communications/email-templates",
   "notification-outcomes": "/notification-outcomes",
@@ -625,7 +635,8 @@ function parseHealth(value: unknown): ServiceHealth {
     throw new Error("The health API returned an invalid response.");
   }
   const checks = isRecord(value.checks) ? value.checks : {};
-  return { ...checks, status: value.status };
+  const release = typeof value.release === "string" && /^[a-zA-Z0-9._-]{1,80}$/.test(value.release) ? value.release : undefined;
+  return { ...checks, status: value.status, release };
 }
 
 function routeFromPath(path: string): {
@@ -1403,23 +1414,36 @@ function DetailValue({ label, value }: { label: string; value: unknown }) {
 }
 
 function ServicesPage({
+  view,
   result,
   isDevelopmentPreview,
   onRetry,
 }: {
+  view: HealthPage;
   result: PageState<ServiceHealth>;
   isDevelopmentPreview: boolean;
   onRetry: () => void;
 }) {
+  const focusedChecks = view === "database-health" ? ["database"] : view === "broker-connectivity" ? ["redis", "kafka"] : null;
+  const heading = view === "database-health" ? "Database health" : view === "broker-connectivity" ? "Broker connectivity" : view === "api-health" ? "API health" : "Service health";
+  const focusedHealth: ServiceHealth | null = focusedChecks && result.kind === "ready"
+    ? { status: "unknown", ...Object.fromEntries(focusedChecks.map((name) => {
+      const check = result.data[name];
+      return [name, { status: isRecord(check) && typeof check.status === "string" ? check.status : "unknown" }];
+    })) }
+    : null;
   return (
     <>
       <section className="page-intro">
         <div>
           <p className="eyebrow">Integrations & infrastructure</p>
-          <h1>Service health</h1>
+          <h1>{heading}</h1>
           <p>{isDevelopmentPreview
             ? "No live dependency probe is run in developer preview; service health remains unknown."
-            : "Dependency status from the API readiness probe. A missing or stale report is shown as unknown, never healthy."}</p>
+            : view === "database-health" ? "Database connectivity reported by the Core API readiness probe."
+              : view === "broker-connectivity" ? "Redis and Kafka connectivity reported by the Core API readiness probe."
+              : view === "api-health" ? "Aggregate readiness and deployed release reported by the Core API."
+              : "Dependency status from the API readiness probe. An unavailable report is shown as unknown, never healthy."}</p>
         </div>
         <span className="read-only-label"><HeartPulse size={14} aria-hidden="true" /> {isDevelopmentPreview ? "Not checked" : "Live check"}</span>
       </section>
@@ -1428,17 +1452,25 @@ function ServicesPage({
         {result.kind === "error" && <StateMessage title="Service health is unknown" message={result.message} onRetry={onRetry} />}
         {result.kind === "ready" && (
           <>
-            <div className={`health-banner health-banner--${statusTone(result.data.status)}`}>
+            <div className={`health-banner health-banner--${focusedHealth ? "neutral" : statusTone(result.data.status)}`}>
               <div className="health-banner__icon"><HeartPulse size={23} aria-hidden="true" /></div>
-              <div><p className="eyebrow">{isDevelopmentPreview ? "Developer preview" : "API readiness"}</p><h2>{healthLabel(result.data.status)}</h2><p>{isDevelopmentPreview ? "No live health probe was run." : <>Reported state: <strong>{formatStatus(result.data.status)}</strong></>}</p></div>
+              <div>
+                <p className="eyebrow">{isDevelopmentPreview ? "Developer preview" : "API readiness"}</p>
+                <h2>{focusedHealth ? "Reported connectivity checks" : healthLabel(result.data.status)}</h2>
+                {isDevelopmentPreview ? <p>No live health probe was run.</p> : !focusedHealth && <p>Reported state: <strong>{formatStatus(result.data.status)}</strong></p>}
+                {!isDevelopmentPreview && view === "api-health" && <p>Deployed revision: <strong>{result.data.release ?? "Unknown"}</strong></p>}
+              </div>
               {!isDevelopmentPreview && (
                 <button type="button" className="button button--secondary" onClick={onRetry}><RefreshCw size={15} aria-hidden="true" /> Refresh check</button>
               )}
             </div>
             <h3 className="subheading">Reported dependencies</h3>
-            <ServiceChecks health={result.data} />
+            <ServiceChecks health={focusedHealth ?? result.data} />
             <p className="transparency-note transparency-note--plain">
-              This endpoint does not expose database size, worker heartbeats, queue depth, service-to-service latency, or backup verification. Those are not reported as healthy here.
+              {view === "database-health" ? "A successful connection check does not verify capacity, replication, or backups."
+                : view === "broker-connectivity" ? "Connectivity checks do not report queue depth, processing lag, or worker health."
+                : view === "api-health" ? "Readiness is a point-in-time report, not evidence of uptime, latency, or route availability."
+                : "This endpoint does not expose database size, worker heartbeats, queue depth, service-to-service latency, or backup verification."}
             </p>
           </>
         )}
@@ -1766,7 +1798,7 @@ export default function App() {
   }, [auth.isDevelopmentPreview, auth.session, auth.state, loadActivity, loadOverview, loadServices, page, refresh]);
 
   useEffect(() => {
-    if (auth.state !== "signed-in" || !auth.session || !["overview", "activity", "services"].includes(page)) return;
+    if (auth.state !== "signed-in" || !auth.session || !(isHealthPage(page) || page === "overview" || page === "activity")) return;
     const interval = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       setRefresh((value) => value + 1);
@@ -1871,9 +1903,10 @@ export default function App() {
         />
       );
     }
-    if (page === "services") {
+    if (isHealthPage(page)) {
       return (
         <ServicesPage
+          view={page}
           result={services}
           isDevelopmentPreview={auth.isDevelopmentPreview}
           onRetry={() => { void loadServices(session.accessToken); }}
