@@ -262,11 +262,18 @@ function parseProvisioningDetail(value: unknown, reference: string): Provisionin
     throw new Error("The API could not confirm provisioning for this application. No recovery action is available.");
   }
   const job = value.job;
-  if (job !== null && (!isRecord(job) || typeof job.status !== "string"
-    || typeof job.attempt_count !== "number" || typeof job.cycle_number !== "number"
-    || !(job.last_error_code === null || typeof job.last_error_code === "string")
-    || !(job.completed_at === null || typeof job.completed_at === "string"))) {
-    throw new Error("The provisioning API returned an invalid job.");
+  let parsedJob: ProvisioningDetail["job"] = null;
+  if (job !== null) {
+    if (!isRecord(job) || typeof job.status !== "string"
+      || typeof job.attempt_count !== "number" || typeof job.cycle_number !== "number"
+      || !(job.last_error_code === null || typeof job.last_error_code === "string")
+      || !(job.completed_at === null || typeof job.completed_at === "string")) {
+      throw new Error("The provisioning API returned an invalid job.");
+    }
+    parsedJob = {
+      status: job.status, attemptCount: job.attempt_count, cycle: job.cycle_number,
+      failureCode: job.last_error_code, completedAt: job.completed_at,
+    };
   }
   const steps = value.steps.map((step: unknown) => {
     if (!isRecord(step) || typeof step.step_key !== "string" || typeof step.status !== "string"
@@ -279,10 +286,7 @@ function parseProvisioningDetail(value: unknown, reference: string): Provisionin
   return {
     applicationReference: reference,
     status: value.provisioning_status,
-    job: job === null ? null : {
-      status: job.status, attemptCount: job.attempt_count, cycle: job.cycle_number,
-      failureCode: job.last_error_code, completedAt: job.completed_at,
-    },
+    job: parsedJob,
     steps,
     email: parseActivationEmailStatus(value),
   };
