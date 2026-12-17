@@ -176,6 +176,12 @@ For the staging reviewer rollout, include [Core PR #172](https://github.com/Vict
    `PESAGUARD_CORS_ALLOWED_ORIGINS` and include the exact HTTPS Admin origin (no
    trailing slash). Never use a wildcard. Reload the Core service using the
    environment's approved release process, not by editing a live container.
+   Verify one App/Admin/API origin mapping against the actual staging routes.
+   Check the effective non-secret URLs and email provider on Core and the
+   communications worker; they can use different environment files. In Core,
+   `PESAGUARD_APP_URL` and `PESAGUARD_ADMIN_APP_URL` must match the deployed
+   origins and the CORS allowlist. The older staging example used different
+   hostnames for links and CORS. Do not add both variants just to pass a probe.
 3. Run this before using a real reviewer account (set both values to verified
    addresses from the **same** environment):
 
@@ -194,6 +200,11 @@ For the staging reviewer rollout, include [Core PR #172](https://github.com/Vict
    authorized reviewer can review the submitted evidence and record the decision.
    Keep sandbox providers and test data isolated; test accounts must not access the
    separate production environment.
+5. Capture the synthetic reviewer email in an isolated staging mail sink, with
+   no delivery to real recipients. After signing in with the staging reviewer,
+   verify that its CTA opens the intended Admin origin and selects the exact
+   submitted application reference. A passing CORS probe does not validate email
+   links: Core builds the reviewer CTA when it queues the email.
    For a submission accepted before any reviewer was available, use the exact
    application reference after adding the reviewer. Verify the existing submission
    appears without resubmitting. An accepted application is not evidence that a
