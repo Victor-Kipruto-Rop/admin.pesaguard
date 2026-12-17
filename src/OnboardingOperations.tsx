@@ -2120,6 +2120,7 @@ export function OnboardingApplicationsPage({
           decision,
           reason: reason.trim(),
           information_requests: informationRequests,
+          expected_application_status: detail.data.status,
           ...(detail.data.revision ? { expected_revision_number: detail.data.revision.number } : {}),
           ...(decision === "request_verification" ? { evidence_required: evidenceRequired } : {}),
         },
