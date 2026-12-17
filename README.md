@@ -209,3 +209,17 @@ For the staging reviewer rollout, include [Core PR #172](https://github.com/Vict
    verify that its CTA opens the intended Admin origin and selects the exact
    submitted application reference. A passing CORS probe does not validate email
    links: Core builds the reviewer CTA when it queues the email.
+6. Separately verify the applicant's submission receipt in the isolated mail sink.
+   Run one normal submission and one delayed-consumer case: hold only the
+   synthetic applicant-confirmation job, record an Admin decision after final
+   submission, then let the job run. The Core worker can skip the receipt if
+   review has already advanced the submission state or activated the organization.
+   Require exactly one receipt for the accepted reference, with no stale
+   “Pending Review” claim after a decision; do not mark email verified if this
+   check fails.
+7. Before relying on delayed retries, confirm the effective RQ scheduler is
+   running for the same isolated Redis database and submission queue, and verify
+   a synthetic transient failure is retried. The checked-in worker entrypoint
+   does not enable `--with-scheduler`; see [RQ retry requirements](https://python-rq.org/docs/exceptions/#retrying-failed-jobs).
+   Before restarting any staging worker, verify the scoped old-job and event
+   cleanup completed and that test providers remain isolated.
