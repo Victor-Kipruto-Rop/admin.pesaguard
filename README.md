@@ -200,12 +200,12 @@ For the staging reviewer rollout, include [Core PR #172](https://github.com/Vict
    authorized reviewer can review the submitted evidence and record the decision.
    Keep sandbox providers and test data isolated; test accounts must not access the
    separate production environment.
+   For a submission accepted before any reviewer was available, use the exact
+   application reference after adding the reviewer. Verify the existing submission
+   appears without resubmitting. An accepted application is not evidence that a
+   reviewer email was queued or delivered.
 5. Capture the synthetic reviewer email in an isolated staging mail sink, with
    no delivery to real recipients. After signing in with the staging reviewer,
    verify that its CTA opens the intended Admin origin and selects the exact
    submitted application reference. A passing CORS probe does not validate email
    links: Core builds the reviewer CTA when it queues the email.
-   For a submission accepted before any reviewer was available, use the exact
-   application reference after adding the reviewer. Verify the existing submission
-   appears without resubmitting. An accepted application is not evidence that a
-   reviewer email was queued or delivered.
