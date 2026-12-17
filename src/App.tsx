@@ -126,7 +126,7 @@ type PageState<T> =
 
 type HealthPage = "services" | "database-health" | "api-health" | "broker-connectivity";
 
-function isHealthPage(page: AdminPage): page is HealthPage {
+function isHealthPage(page: string): page is HealthPage {
   return page === "services" || page === "database-health" || page === "api-health" || page === "broker-connectivity";
 }
 
