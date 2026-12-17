@@ -72,6 +72,7 @@ const PerformancePage = lazy(() => import("./PerformancePage"));
 const MpesaManagement = lazy(() => import("./MpesaManagement"));
 import { RolesPage, UserManagement } from "./UserManagement";
 import OrganizationActions from "./OrganizationActions";
+import { assertOrganizationDirectory, parseOrganizationDetail } from "./organizationContract";
 import AdminSignInForm from "./AdminSignInForm";
 import { parseControlCentreIdentity } from "./identityRole";
 import {
@@ -1227,8 +1228,11 @@ function ListWorkspace({
     const controller = new AbortController();
     setResult({ kind: "loading" });
     adminRequest<unknown>(url, token, controller.signal)
-      .then(parsePageResult)
-      .then((data) => setResult({ kind: "ready", data }))
+      .then((raw) => {
+        const data = parsePageResult(raw);
+        if (page === "organizations") assertOrganizationDirectory(raw, filters.status?.trim().toLowerCase());
+        if (!controller.signal.aborted) setResult({ kind: "ready", data });
+      })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         const failure = friendlyError(error);
@@ -1270,7 +1274,7 @@ function ListWorkspace({
           {page !== "activity" ? (
             <label className="filter-field filter-field--search">
               <span>{config.searchLabel}</span>
-              <span className="filter-input-wrap"><Search size={16} aria-hidden="true" /><input value={formSearch} onChange={(event) => setFormSearch(event.target.value)} maxLength={120} /></span>
+              <span className="filter-input-wrap"><Search size={16} aria-hidden="true" /><input value={formSearch} onChange={(event) => setFormSearch(event.target.value)} maxLength={page === "organizations" ? 100 : 120} /></span>
             </label>
           ) : null}
           {config.statusLabel && !fixedStatus ? (
@@ -1344,10 +1348,8 @@ function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview, r
     setResult({ kind: "loading" });
     adminRequest<unknown>(`/api/v1/admin/organizations/${encodeURIComponent(organizationId)}`, token, controller.signal)
       .then((data) => {
-        if (!isRecord(data) || typeof data.id !== "string" || !isRecord(data.activity)) {
-          throw new Error("The API returned an invalid organization response.");
-        }
-        setResult({ kind: "ready", data });
+        const organization = parseOrganizationDetail(data, organizationId);
+        if (!controller.signal.aborted) setResult({ kind: "ready", data: organization });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
