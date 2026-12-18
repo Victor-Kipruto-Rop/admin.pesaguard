@@ -40,9 +40,23 @@ async function check(name, url, options, validate) {
     console.log(`FAIL ${name}: request failed or timed out`);
   }
 }
-await check("Admin site", new URL("/", origin), {}, async (response) =>
-  response.ok && Boolean(response.headers.get("content-type")?.includes("text/html"))
-    && /PesaGuard/i.test((await response.text()).slice(0, 4096)));
+const readAdminShell = async (response) => response.ok
+  && response.headers.get("content-type")?.includes("text/html") ? await response.text() : "";
+let adminShell = "";
+await check("Admin site", new URL("/", origin), {}, async (response) => {
+  const html = await readAdminShell(response);
+  if (!/<title>[^<]*PesaGuard/i.test(html)) return false;
+  const entry = html.match(/<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']([^"']+)["']/i)?.[1];
+  if (!entry) return false;
+  const entryUrl = new URL(entry, origin);
+  if (entryUrl.origin !== origin || !entryUrl.pathname.startsWith("/assets/") || !entryUrl.pathname.endsWith(".js")) return false;
+  adminShell = html;
+  await check("Admin entry asset", entryUrl, {}, (asset) => asset.ok
+    && /(?:java|ecma)script/i.test(asset.headers.get("content-type") ?? ""));
+  return true;
+});
+await check("Admin onboarding deep link", new URL("/onboarding?reference=PG-20000101-000000000000", origin), {},
+  async (response) => Boolean(adminShell) && await readAdminShell(response) === adminShell);
 await check("Core readiness", new URL("/readyz", base), {}, (response) => response.ok);
 
 for (let index = 0; index < protectedReads.length; index += 4) {
