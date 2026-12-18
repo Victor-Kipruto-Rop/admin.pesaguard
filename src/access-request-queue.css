@@ -178,3 +178,25 @@ html:has(.access-request-dialog[open]) { overflow: hidden; }
 @container (max-width: 620px) {
   .onboarding-queue-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Tenant directory keeps the queue layout and the shared native drawer. */
+.tenant-directory__filters { grid-template-columns: minmax(160px, 1fr) minmax(130px, .45fr) auto; }
+.tenant-directory__filters:has(> button:nth-child(2)) { grid-template-columns: minmax(160px, 1fr) auto; }
+.tenant-detail {
+  --ar-border: rgba(90, 132, 108, .22);
+  --ar-glass: linear-gradient(145deg, rgba(255, 255, 255, .86), rgba(241, 250, 246, .66));
+  --ar-muted: #52685e;
+}
+.tenant-detail__toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.tenant-detail__content { display: grid; gap: 12px; }
+.tenant-detail__section { padding: 14px; border: 1px solid var(--ar-border); border-radius: 12px; background: var(--ar-glass); }
+.tenant-detail__section h2 { margin: 0; font-size: .99rem; letter-spacing: -.02em; }
+.tenant-detail__section .onboarding-contact-grid dd { font-size: .83rem; line-height: 1.4; }
+.tenant-detail__metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); }
+.tenant-detail__metrics > div { background: rgba(237, 247, 242, .62); }
+.tenant-detail__metrics dd { font-size: 1.2rem; }
+.tenant-detail .operations-panel { background: var(--ar-glass); }
+@container (max-width: 620px) {
+  .tenant-directory__filters, .tenant-directory__filters:has(> button:nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
+  .tenant-directory__filters > button { justify-self: start; grid-column: auto; }
+}
