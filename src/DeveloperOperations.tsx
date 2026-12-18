@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { adminRequest } from "./api";
+import { useEffect, useState, type FormEvent } from "react";
+import { adminMutation, adminRequest } from "./api";
 import { formatStatus, formatTimestamp } from "./format";
 import "./developer-operations.css";
 
@@ -42,7 +42,31 @@ export default function DeveloperOperations({ token, refreshKey, isDevelopmentPr
   const [result, setResult] = useState<Directory | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [selectedTicket, setSelectedTicket] = useState("");
+  const [resolutionNote, setResolutionNote] = useState("");
+  const [actionReason, setActionReason] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
   const view = views.find(item => item.id === resource)!;
+
+  async function resolveTicket(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!/^SUP-[A-F0-9]{16}$/.test(selectedTicket) || !resolutionNote.trim() || !actionReason.trim()) return;
+    setActionBusy(true);
+    setActionError("");
+    try {
+      await adminMutation(`/api/v1/admin/developer/support-tickets/${selectedTicket}/resolve`, token,
+        { note: resolutionNote.trim(), reason: actionReason.trim() });
+      setSelectedTicket("");
+      setResolutionNote("");
+      setActionReason("");
+      setRetry(value => value + 1);
+    } catch {
+      setActionError("The ticket could not be resolved. Confirm its current status and retry.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (isDevelopmentPreview) return;
@@ -71,7 +95,16 @@ export default function DeveloperOperations({ token, refreshKey, isDevelopmentPr
         : error ? <div role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></div>
         : loading ? <p role="status">Loading developer {view.label.toLowerCase()}…</p>
         : result && result.items.length === 0 ? <p role="status">No {view.label.toLowerCase()} records yet.</p>
-        : result ? <><div className="developer-operations__table-wrap"><table><caption className="visually-hidden">{view.label} from the developer platform</caption><thead><tr>{view.columns.map(([, label]) => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>{result.items.map((item, index) => <tr key={String(item.id ?? index)}>{view.columns.map(([field]) => <td key={field}>{cell(item, field)}</td>)}</tr>)}</tbody></table></div><footer><span>{result.totalElements} total</span><div><button type="button" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page + 1} of {Math.max(1, result.totalPages)}</span><button type="button" disabled={page + 1 >= result.totalPages} onClick={() => setPage(value => value + 1)}>Next</button></div></footer></> : null}
+        : result ? <><div className="developer-operations__table-wrap"><table><caption className="visually-hidden">{view.label} from the developer platform</caption><thead><tr>{view.columns.map(([, label]) => <th key={label} scope="col">{label}</th>)}{resource === "support-tickets" && <th scope="col">Action</th>}</tr></thead><tbody>{result.items.map((item, index) => <tr key={String(item.id ?? index)}>{view.columns.map(([field]) => <td key={field}>{cell(item, field)}</td>)}{resource === "support-tickets" && <td>{item.status === "OPEN" && typeof item.id === "string" && /^SUP-[A-F0-9]{16}$/.test(item.id) && <button type="button" onClick={() => { setSelectedTicket(item.id as string); setActionError(""); }}>Resolve</button>}</td>}</tr>)}</tbody></table></div><footer><span>{result.totalElements} total</span><div><button type="button" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page + 1} of {Math.max(1, result.totalPages)}</span><button type="button" disabled={page + 1 >= result.totalPages} onClick={() => setPage(value => value + 1)}>Next</button></div></footer></> : null}
+      {resource === "support-tickets" && selectedTicket && <form className="developer-operations__action" onSubmit={event => void resolveTicket(event)}>
+        <h3>Resolve {selectedTicket}</h3>
+        <label htmlFor="developer-resolution-note">Resolution sent to the developer</label>
+        <textarea id="developer-resolution-note" required maxLength={1000} value={resolutionNote} onChange={event => setResolutionNote(event.target.value)} />
+        <label htmlFor="developer-action-reason">Internal action reason</label>
+        <textarea id="developer-action-reason" required maxLength={500} value={actionReason} onChange={event => setActionReason(event.target.value)} />
+        {actionError && <p role="alert">{actionError}</p>}
+        <div><button type="button" onClick={() => setSelectedTicket("")} disabled={actionBusy}>Cancel</button><button type="submit" disabled={actionBusy || !resolutionNote.trim() || !actionReason.trim()}>{actionBusy ? "Resolving…" : "Resolve ticket"}</button></div>
+      </form>}
     </section>
   </section>;
 }

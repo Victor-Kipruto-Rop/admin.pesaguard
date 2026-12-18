@@ -18,3 +18,9 @@
 .developer-operations th, .developer-operations td { padding: 14px 12px; border-bottom: 1px solid rgba(24,83,47,.13); overflow-wrap: anywhere; }
 .developer-operations th { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: #496457; }
 .developer-operations td { font-size: 14px; }
+.developer-operations__action { display: grid; gap: 10px; padding: 20px; border: 1px solid rgba(255,255,255,.66); border-radius: 18px; background: rgba(235,255,236,.42); }
+.developer-operations__action h3 { margin: 0 0 6px; }
+.developer-operations__action label { font-weight: 700; }
+.developer-operations__action textarea { width: 100%; min-height: 86px; padding: 12px; border: 1px solid rgba(22,109,60,.25); border-radius: 12px; background: rgba(255,255,255,.42); color: #17382c; font: inherit; resize: vertical; }
+.developer-operations__action textarea:focus-visible { outline: 3px solid #2aa754; outline-offset: 2px; }
+.developer-operations__action > div { display: flex; gap: 10px; justify-content: end; flex-wrap: wrap; }
