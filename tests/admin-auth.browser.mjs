@@ -167,7 +167,7 @@ try {
     await page.mouse.down();
     await page.mouse.move(grip.x + 10, grip.y + 105, { steps: 4 });
     await page.mouse.up();
-    assert((await popup.boundingBox()).y > beforeDrag.y + 50);
+    await page.waitForFunction(y => document.querySelector(".toast-notice")?.getBoundingClientRect().y > y + 50, beforeDrag.y);
     await popup.getByRole("button", { name: "Dismiss notification" }).click();
     await popup.waitFor({ state: "detached" });
     assert(!traffic.some((row) => row.path === "/api/auth/reset-password"));
