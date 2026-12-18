@@ -1,0 +1,54 @@
+/* One shared feedback surface for Admin auth and the workspace. */
+.toast-viewport {
+  inset-block-start: max(16px, env(safe-area-inset-top));
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  width: min(25rem, calc(100vw - 32px));
+  overflow: visible;
+}
+
+.toast-notice {
+  grid-template-columns: 30px minmax(0, 1fr) 44px;
+  gap: 10px;
+  padding: 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--toast-accent) 34%, transparent);
+  border-radius: 17px;
+  background: linear-gradient(130deg, rgb(252 255 251 / 96%), rgb(233 248 238 / 92%));
+  box-shadow: 0 12px 32px rgb(21 57 45 / 16%), inset 0 1px 0 rgb(255 255 255 / 95%);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  animation: admin-notice-in 180ms ease-out both;
+}
+
+.toast-notice__grip {
+  display: grid;
+  gap: 2px;
+  color: var(--toast-accent);
+  place-items: center;
+  min-block-size: 44px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.toast-notice__grip.is-dragging { cursor: grabbing; }
+.toast-notice__title, .toast-notice__message { overflow-wrap: anywhere; }
+
+:root[data-theme="dark"] .toast-notice {
+  background: linear-gradient(130deg, rgb(19 40 32 / 96%), rgb(25 55 45 / 94%));
+}
+
+@keyframes admin-notice-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-notice, .toast-notice.is-closing { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .toast-notice { background: #f2faf4; backdrop-filter: none; }
+  :root[data-theme="dark"] .toast-notice { background: #172f25; }
+}
+@media (forced-colors: active) {
+  .toast-notice { border-color: CanvasText; background: Canvas; }
+}

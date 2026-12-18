@@ -5,6 +5,7 @@ import {
   requestAdminPasswordReset, resendAdminEmailChallenge, signInAdmin, verifyAdminEmailChallenge,
 } from "./api";
 import { AdminAuthFrame, AdminAuthHeading } from "./auth/AdminAuthFrame";
+import { useToastOutcome } from "./ToastNotifications";
 import { AdminEmailCode } from "./auth/AdminEmailCode";
 
 type View = "sign-in" | "email-challenge" | "forgot-password" | "reset-password" | "password-updated" | "account-setup";
@@ -25,6 +26,7 @@ export function AdminSignInScreen({ state, errorMessage, onRetry }: {
   errorMessage: string;
   onRetry: () => void;
 }) {
+  useToastOutcome({ error: state === "forbidden" ? errorMessage : undefined });
   return <AdminAuthFrame>
     {state === "checking" ? (
       <AdminAuthHeading icon={<LoaderCircle className="admin-developer-auth__spinner" size={23} />} title="Checking your session">
@@ -37,7 +39,6 @@ export function AdminSignInScreen({ state, errorMessage, onRetry }: {
             ? "Complete MFA or ask another Super Admin to help enable it."
             : "This identity does not have the backend-enforced super-admin role and global permission."}
         </AdminAuthHeading>
-        {errorMessage && <p className="admin-developer-auth__notice is-error" role="alert">{errorMessage}</p>}
         <button className="admin-developer-auth__button" type="button" onClick={onRetry}>
           <RefreshCw size={16} aria-hidden="true" /> Check administrator access
         </button>
@@ -185,6 +186,11 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
     }
   }
 
+  useToastOutcome({
+    error: error || (view === "sign-in" && sessionError ? "Could not check your session. Try again." : ""),
+    info: notice,
+  });
+
   if (view === "password-updated") return <PasswordUpdated onContinue={() => changeView("sign-in")} />;
 
   if (view === "account-setup" && setup) return <>
@@ -249,8 +255,6 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
         <p id="admin-mfa-help">Use the current code from your enrolled authenticator.</p>
       </div>}
       {emailChallenge && <AdminEmailCode key={codeVersion} onChange={(next) => { setCode(next); setError(""); }} disabled={busy} invalid={!!error} />}
-      {(error || (signIn && sessionError)) && <p id="admin-auth-error" className="admin-developer-auth__notice is-error" role="alert">{error || sessionError}</p>}
-      {notice && <p className="admin-developer-auth__notice" role="status">{notice}</p>}
       <button className="admin-developer-auth__button" type="submit" disabled={busy || (forgot && !!notice)}>
         {busy && <LoaderCircle className="admin-developer-auth__spinner" size={16} aria-hidden="true" />}
         {busy ? "Please wait…" : forgot ? "Send recovery instructions" : reset ? "Update password" : emailChallenge ? "Verify and sign in" : "Sign in to administration"}

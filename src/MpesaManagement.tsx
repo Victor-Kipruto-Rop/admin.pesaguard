@@ -1,3 +1,4 @@
+import { useToastOutcome, useToast } from "./ToastNotifications";
 import { useEffect, useRef, useState } from "react";
 import { Cable, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import { AdminApiError, adminMutation, adminRequest } from "./api";
@@ -22,6 +23,8 @@ function C2bControl({ connection, token, onSaved }: { connection: MpesaConnectio
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
+  useToastOutcome({ error: feedback });
+  const { notifySuccess } = useToast();
   const pending = useRef(false);
   const intent = useRef({ signature: "", key: "" });
   if (!service) return <p>C2B has not been configured for this connection.</p>;
@@ -37,6 +40,7 @@ function C2bControl({ connection, token, onSaved }: { connection: MpesaConnectio
       const result = await adminMutation<{ integration_id: string; enabled: boolean }>(`/api/v1/admin/mpesa/integrations/${encodeURIComponent(connection.id)}/c2b`, token,
         { enabled, reason: reason.trim() }, { idempotencyKey: intent.current.key });
       if (result.integration_id !== connection.id || result.enabled !== enabled) throw new Error("Invalid action response");
+      notifySuccess("C2B configuration updated.");
       onSaved();
     } catch (error) { setFeedback(failureMessage(error)); }
     finally { pending.current = false; setBusy(false); }
@@ -49,7 +53,6 @@ function C2bControl({ connection, token, onSaved }: { connection: MpesaConnectio
       <label className="operations-confirmation"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />I confirm this change for {connection.organization_name} ({connection.environment}).</label>
       <button className={`button ${enabled ? "button--primary" : "button--danger"}`} type="submit" disabled={busy || !confirmed || reason.trim().length < 10}>{busy ? "Saving…" : `${enabled ? "Enable" : "Disable"} C2B`}</button>
     </>}
-    {feedback && <p role="alert">{feedback}</p>}
   </form>;
 }
 export default function MpesaManagement({ view, token, refreshKey }: { view: MpesaView; token: string; refreshKey: number }) {

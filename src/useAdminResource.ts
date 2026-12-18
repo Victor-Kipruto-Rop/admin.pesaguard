@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "./api";
 
+import { useToastOutcome } from "./ToastNotifications";
+
 export function adminFailure(error: unknown): string {
   if (error instanceof AdminApiError && error.status === 401) return "Your session has expired. Sign in again.";
   if (error instanceof AdminApiError && error.status === 403) return "A verified Super Admin session is required.";
   if (error instanceof AdminApiError && error.status === 404) return "This record is no longer available.";
-  return "Data could not be loaded. Check the API connection and try again.";
+  return "Data could not be loaded. Try again.";
 }
 export function useAdminResource<T>(path: string | null, token: string, refresh: number, parse: (raw: unknown) => T) {
   const [data, setData] = useState<T | null>(null);
@@ -23,5 +25,6 @@ export function useAdminResource<T>(path: string | null, token: string, refresh:
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [path, token, refresh, retry, parse]);
+  useToastOutcome({ error });
   return { data, error, loading, retry: () => setRetry(value => value + 1) };
 }

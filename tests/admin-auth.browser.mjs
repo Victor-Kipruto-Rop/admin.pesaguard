@@ -69,6 +69,12 @@ try {
     const assertGlass = async () => {
       await header.waitFor();
       assert.equal(await header.locator("img").getAttribute("src"), "/pesaguard-brand-mark.svg");
+      const bounds = await header.boundingBox();
+      assert(bounds && bounds.x === 0 && bounds.y === 0 && bounds.width === width);
+      const logo = await header.getByRole("link", { name: "PesaGuard Admin home" }).boundingBox();
+      assert(logo && logo.x >= 0 && logo.x <= 32);
+      assert.equal(await page.locator(".admin-developer-auth footer").count(), 0);
+      assert.equal(await page.getByRole("link", { name: "Contact support" }).count(), 0);
       const surface = await page.locator(".admin-developer-auth__panel").evaluate((el) => {
         const style = getComputedStyle(el);
         return [style.backgroundImage, style.backdropFilter];
@@ -151,7 +157,19 @@ try {
     await page.getByLabel("New password", { exact: true }).fill("FixtureNextPassword@2026");
     await page.getByLabel("Confirm new password", { exact: true }).fill("MismatchPassword@2026");
     await page.getByRole("button", { name: "Update password" }).click();
-    await page.getByText("Passwords do not match.", { exact: true }).waitFor();
+    const popup = page.locator(".toast-viewport .toast-notice");
+    await popup.getByText("Passwords do not match.", { exact: true }).waitFor();
+    assert.equal(await popup.count(), 1);
+    const beforeDrag = await popup.boundingBox();
+    const grip = await popup.locator(".toast-notice__grip").boundingBox();
+    assert(beforeDrag && grip && beforeDrag.y < 28 && beforeDrag.x + beforeDrag.width <= width);
+    await page.mouse.move(grip.x + 10, grip.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 10, grip.y + 105, { steps: 4 });
+    await page.mouse.up();
+    assert((await popup.boundingBox()).y > beforeDrag.y + 50);
+    await popup.getByRole("button", { name: "Dismiss notification" }).click();
+    await popup.waitFor({ state: "detached" });
     assert(!traffic.some((row) => row.path === "/api/auth/reset-password"));
     await page.getByLabel("Confirm new password", { exact: true }).fill("FixtureNextPassword@2026");
     await page.getByRole("button", { name: "Update password" }).click();

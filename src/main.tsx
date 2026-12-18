@@ -7,6 +7,7 @@ import "./styles.css";
 import "./design-system.css";
 import "./workspace-theme.css";
 import "./developer-button-system.css";
+import "./admin-notice-glass.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

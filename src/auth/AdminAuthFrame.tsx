@@ -9,19 +9,11 @@ export function AdminAuthFrame({ children }: { children: ReactNode }) {
           <img src="/pesaguard-brand-mark.svg" alt="" width="34" height="36" />
           <span>Pesa<strong>Guard</strong></span>
         </a>
-        <span>Need help? <a href="mailto:support@pesaguard.co.ke">Contact support</a></span>
       </header>
       <div className="admin-developer-auth__layout">
         <section className="admin-developer-auth__panel" aria-labelledby="admin-auth-title">
           {children}
         </section>
-        <footer className="admin-developer-auth__footer">
-          <span>Secure platform operations · PesaGuard</span>
-          <nav aria-label="Admin authentication quick links">
-            <a href="https://www.pesaguard.co.ke/privacy">Policy</a>
-            <a href="https://www.pesaguard.co.ke/terms">Terms</a>
-          </nav>
-        </footer>
       </div>
     </main>
   );

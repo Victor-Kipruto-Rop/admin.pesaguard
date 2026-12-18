@@ -1,3 +1,4 @@
+import { useToastOutcome } from "./ToastNotifications";
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -172,6 +173,7 @@ export function EmailStudio({ token, isDevelopmentPreview, refreshKey }: EmailSt
   const [sendPending, setSendPending] = useState(false);
   const [sendMessage, setSendMessage] = useState("");
   const [sendError, setSendError] = useState("");
+  useToastOutcome({ error: sendError, success: sendMessage });
   const [sendReason, setSendReason] = useState("");
 
   useEffect(() => {
@@ -444,8 +446,6 @@ export function EmailStudio({ token, isDevelopmentPreview, refreshKey }: EmailSt
                   </div>
                 )}
               </div>
-              {sendMessage && <p className="email-studio__feedback email-studio__feedback--success" role="status">{sendMessage}</p>}
-              {sendError && <p className="email-studio__feedback email-studio__feedback--error" role="alert">{sendError}</p>}
             </article>
           ) : (
             <div className="email-studio__detail email-studio__state">Choose an email to inspect its design.</div>

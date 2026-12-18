@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Info, LoaderCircle, X } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, GripVertical, Info, LoaderCircle, X } from "lucide-react";
 import {
   dismissToast as dismissQueuedToast,
   enqueueToast,
@@ -62,7 +62,7 @@ const TOAST_DURATION_MS: Record<ToastVariant, number> = {
   info: 5000,
   loading: 0,
 };
-const MAX_VISIBLE_TOASTS = 3;
+const MAX_VISIBLE_TOASTS = 1;
 const TOAST_EXIT_DURATION_MS = 180;
 const unsafeErrorDetails = /\b(?:backend|cors|api|internal|stack[\s_-]?trace|traceback|exception|typeerror|referenceerror|syntaxerror)\b|\b(?:http\s*)?[45]\d{2}\b|https?:\/\/|\bwww\.|(?:^|\s)at\s+[\w./:-]+\s+\(|(?:^|\s)\/(?:api|internal|v\d+)(?:\/|\b)/i;
 const fallbackMessages: Record<ToastVariant, string> = {
@@ -126,7 +126,40 @@ function ToastItem({ toast, onDismiss }: { toast: ToastNotification; onDismiss: 
   const remainingMs = useRef(toast.duration);
   const startedAt = useRef(0);
   const lastRevision = useRef(toast.revision);
-  const paused = pointerInside || focused || documentHidden;
+  const card = useRef<HTMLLIElement>(null);
+  const drag = useRef<{ x: number; y: number; left: number; top: number; width: number; height: number; id: number } | null>(null);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const paused = pointerInside || focused || documentHidden || dragging;
+
+  useEffect(() => {
+    const resetOffset = () => { drag.current = null; setDragging(false); setOffset({ x: 0, y: 0 }); };
+    window.addEventListener("resize", resetOffset);
+    return () => window.removeEventListener("resize", resetOffset);
+  }, []);
+
+  function startDrag(event: PointerEvent<HTMLSpanElement>) {
+    if (event.button !== 0 || !event.isPrimary || !card.current) return;
+    const bounds = card.current.getBoundingClientRect();
+    drag.current = { id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top,
+      left: bounds.left - offset.x, top: bounds.top - offset.y, width: bounds.width, height: bounds.height };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+  }
+
+  function moveDrag(event: PointerEvent<HTMLSpanElement>) {
+    const state = drag.current;
+    if (!state || state.id !== event.pointerId) return;
+    const edge = 8;
+    const left = Math.max(edge, Math.min(event.clientX - state.x, window.innerWidth - state.width - edge));
+    const top = Math.max(edge, Math.min(event.clientY - state.y, window.innerHeight - state.height - edge));
+    setOffset({ x: left - state.left, y: top - state.top });
+  }
+
+  function stopDrag() {
+    drag.current = null;
+    setDragging(false);
+  }
 
   useEffect(() => {
     const updateVisibility = () => setDocumentHidden(document.visibilityState === "hidden");
@@ -168,6 +201,8 @@ function ToastItem({ toast, onDismiss }: { toast: ToastNotification; onDismiss: 
 
   return (
     <li
+      ref={card}
+      style={{ translate: `${offset.x}px ${offset.y}px` }}
       className={`toast-notice toast-notice--${toast.variant}${closing ? " is-closing" : ""}`}
       role={isUrgent ? "alert" : "status"}
       aria-live={isUrgent ? "assertive" : "polite"}
@@ -178,7 +213,12 @@ function ToastItem({ toast, onDismiss }: { toast: ToastNotification; onDismiss: 
       onFocus={() => setFocused(true)}
       onBlur={resumeAfterFocus}
     >
-      <Icon className={`toast-notice__icon${toast.variant === "loading" ? " is-spinning" : ""}`} size={20} aria-hidden="true" />
+      <span className={`toast-notice__grip${dragging ? " is-dragging" : ""}`} aria-hidden="true"
+        onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={stopDrag}
+        onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}>
+        <Icon className={`toast-notice__icon${toast.variant === "loading" ? " is-spinning" : ""}`} size={18} />
+        <GripVertical size={13} />
+      </span>
       <div className="toast-notice__body">
         <strong className="toast-notice__title">{toast.title}</strong>
         <p className="toast-notice__message">{toast.message}</p>
@@ -300,4 +340,14 @@ export function useToast(): ToastContextValue {
   const context = useContext(ToastContext);
   if (!context) throw new Error("useToast must be used within ToastProvider.");
   return context;
+}
+
+/** Report a page or action outcome without repeating it on every render. */
+export function useToastOutcome({ error, success, info }: { error?: string; success?: string; info?: string }) {
+  const { notifyError, notifySuccess, notifyInfo } = useToast();
+  useEffect(() => {
+    if (error) notifyError(error);
+    else if (success) notifySuccess(success);
+    else if (info) notifyInfo(info);
+  }, [error, success, info, notifyError, notifySuccess, notifyInfo]);
 }
