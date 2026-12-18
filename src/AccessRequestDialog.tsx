@@ -3,11 +3,26 @@ import { X } from "lucide-react";
 import { useToast } from "./ToastNotifications";
 import { formatTimestamp } from "./format";
 
-export default function AccessRequestDialog({ request, onClose, children }: {
-  request: { organization_name: string; reference: string; created_at: string };
+type DrawerHeading =
+  | { request: { organization_name: string; reference: string; created_at: string }; title?: string }
+  | { request?: never; title: string };
+
+export default function AccessRequestDialog({
+  request,
+  title,
+  eyebrow = "Request details",
+  metadata,
+  closeLabel = "Close request details",
+  onClose,
+  children,
+}: DrawerHeading & {
+  eyebrow?: string;
+  metadata?: string;
+  closeLabel?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
+  const description = metadata ?? (request ? `${request.reference} · Submitted ${formatTimestamp(request.created_at)}` : undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const toastHost = useRef<HTMLDivElement>(null);
@@ -30,17 +45,17 @@ export default function AccessRequestDialog({ request, onClose, children }: {
       ref={dialog}
       className="access-request-dialog"
       aria-labelledby="access-request-dialog-title"
-      aria-describedby="access-request-dialog-reference"
+      aria-describedby={description ? "access-request-dialog-reference" : undefined}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
     >
       <div className="access-request-dialog__frame">
         <header className="access-request-dialog__header">
           <div>
-            <p className="eyebrow">Request details</p>
-            <h2 id="access-request-dialog-title">{request.organization_name}</h2>
-            <p id="access-request-dialog-reference">{request.reference} · Submitted {formatTimestamp(request.created_at)}</p>
+            <p className="eyebrow">{eyebrow}</p>
+            <h2 id="access-request-dialog-title">{title ?? request?.organization_name}</h2>
+            {description && <p id="access-request-dialog-reference">{description}</p>}
           </div>
-          <button ref={closeButton} type="button" className="access-request-dialog__close" onClick={onClose} aria-label="Close request details">
+          <button ref={closeButton} type="button" className="access-request-dialog__close" onClick={onClose} aria-label={closeLabel}>
             <X size={20} aria-hidden="true" />
           </button>
         </header>

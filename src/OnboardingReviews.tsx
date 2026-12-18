@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Eye,
   FileCheck2,
   RefreshCw,
 } from "lucide-react";
+import AccessRequestDialog from "./AccessRequestDialog";
 import { AdminApiError, adminDownload, adminMutation, adminRequest } from "./api";
 import { formatStatus, formatTimestamp } from "./format";
 import { WorkspaceTabs } from "./OnboardingOperations";
@@ -236,8 +238,8 @@ function QueuePagination({
   onChange: (offset: number) => void;
 }) {
   return (
-    <div className="table-footer">
-      <span>{total ? `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}` : "0 requests"}</span>
+    <div className="table-footer access-request-queue__pagination">
+      <span>{total ? `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}` : "0 results"}</span>
       <div className="pagination">
         <button
           type="button"
@@ -279,6 +281,9 @@ function DocumentReviewQueue({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const mutationKey = useRef<{ payload: string; key: string } | null>(null);
+  const previewRequest = useRef<AbortController | null>(null);
+  const previewObject = useRef("");
+  const queueHeading = useRef<HTMLHeadingElement>(null);
   const { notifyError, notifySuccess } = useToast();
 
   const query = useMemo(
@@ -295,10 +300,9 @@ function DocumentReviewQueue({
       controller.signal,
     ).then((value) => parsePage(value, parseEvidenceDocument))
       .then((data) => {
+        if (controller.signal.aborted) return;
         setResult({ kind: "ready", data });
-        setSelectedId((current) => (
-          data.items.some((item) => item.id === current) ? current : data.items[0]?.id ?? ""
-        ));
+        setSelectedId((current) => data.items.some((item) => item.id === current) ? current : "");
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setResult({ kind: "error", message: failureMessage(failure) });
@@ -306,41 +310,65 @@ function DocumentReviewQueue({
     return () => controller.abort();
   }, [query, refreshKey, retry, token]);
 
+  const items = result.kind === "ready" ? result.data.items : [];
+  const total = result.kind === "ready" ? result.data.total : 0;
+  const selected = items.find((item) => item.id === selectedId) ?? null;
+  const previewScope = selected ? JSON.stringify([selected.organization_id, selected.id, selected.version, selected.content_sha256]) : "";
+
   useEffect(() => {
     setDecision("verify");
     setReason("");
     setPreviewUrl("");
     setPreviewOpened(false);
+    setPreviewBusy(false);
     setError("");
-  }, [selectedId]);
+    return () => {
+      previewRequest.current?.abort();
+      previewRequest.current = null;
+      if (previewObject.current) URL.revokeObjectURL(previewObject.current);
+      previewObject.current = "";
+    };
+  }, [previewScope]);
 
-  useEffect(() => {
-    if (!previewUrl) return;
-    return () => URL.revokeObjectURL(previewUrl);
-  }, [previewUrl]);
-
-  const items = result.kind === "ready" ? result.data.items : [];
-  const total = result.kind === "ready" ? result.data.total : 0;
-  const selected = items.find((item) => item.id === selectedId) ?? null;
+  const closeDetail = () => {
+    setSelectedId("");
+    const triggerId = `evidence-view-${selectedId}`;
+    window.requestAnimationFrame(() => {
+      (document.getElementById(triggerId) ?? queueHeading.current)?.focus({ preventScroll: true });
+    });
+  };
 
   const loadPreview = async () => {
     if (!selected) return;
+    previewRequest.current?.abort();
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    if (previewObject.current) URL.revokeObjectURL(previewObject.current);
+    previewObject.current = "";
+    setPreviewUrl("");
+    setPreviewOpened(false);
     setPreviewBusy(true);
     setError("");
     try {
       const file = await adminDownload(
         `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/documents/${encodeURIComponent(selected.id)}/download`,
         token,
+        controller.signal,
       );
-      if (file.size !== selected.size_bytes) {
-        throw new AdminApiError("The downloaded evidence size did not match its stored record.", 409);
+      if (controller.signal.aborted) return;
+      const mime = (value: string) => value.split(";", 1)[0].trim().toLowerCase();
+      if (file.size !== selected.size_bytes || mime(file.type) !== mime(selected.content_type)) {
+        throw new AdminApiError("The downloaded evidence did not match its stored format and size.", 409);
       }
-      setPreviewOpened(false);
-      setPreviewUrl(URL.createObjectURL(file));
+      previewObject.current = URL.createObjectURL(file);
+      setPreviewUrl(previewObject.current);
     } catch (failure) {
-      notifyError(failureMessage(failure));
+      if (!controller.signal.aborted) notifyError(failureMessage(failure));
     } finally {
-      setPreviewBusy(false);
+      if (previewRequest.current === controller) {
+        previewRequest.current = null;
+        setPreviewBusy(false);
+      }
     }
   };
 
@@ -356,7 +384,7 @@ function DocumentReviewQueue({
       return;
     }
     const payload = { decision, reason: reason.trim() };
-    const fingerprint = JSON.stringify(payload);
+    const fingerprint = JSON.stringify([selected.id, selected.version, payload]);
     if (!mutationKey.current || mutationKey.current.payload !== fingerprint) {
       mutationKey.current = { payload: fingerprint, key: crypto.randomUUID() };
     }
@@ -374,6 +402,7 @@ function DocumentReviewQueue({
       mutationKey.current = null;
       notifySuccess(`Document review recorded as ${formatStatus(response.status)}.`);
       setReason("");
+      closeDetail();
       setRetry((current) => current + 1);
     } catch (failure) {
       notifyError(failureMessage(failure));
@@ -383,133 +412,125 @@ function DocumentReviewQueue({
   };
 
   return (
-    <section className="panel onboarding-panel">
-      <div className="onboarding-review-intro">
+    <section className="access-request-queue__card" aria-label="Evidence review queue">
+      <div className="access-request-queue__card-heading">
         <div>
-          <h2>Submitted evidence</h2>
-          <p>Open each file through the authenticated, no-store review endpoint before deciding.</p>
+          <p className="eyebrow">Evidence queue</p>
+          <h2 ref={queueHeading} tabIndex={-1}>Submitted evidence</h2>
+          <p>Open each document through the secure review endpoint before recording a decision.</p>
         </div>
-        <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>
-          <RefreshCw size={15} aria-hidden="true" /> Refresh
-        </button>
+        <div className="access-request-queue__filter-tools">
+          <span className="access-request-queue__count" role="status">{result.kind === "ready" ? `${total.toLocaleString("en-KE")} ${total === 1 ? "document" : "documents"}` : result.kind === "loading" ? "Loading…" : "Unavailable"}</span>
+          <button type="button" className="button button--secondary" disabled={result.kind === "loading"} onClick={() => setRetry((value) => value + 1)}>
+            <RefreshCw size={15} aria-hidden="true" /> Refresh
+          </button>
+        </div>
       </div>
       {result.kind === "error" ? (
-        <div className="onboarding-list-error">
+        <div className="access-request-queue__state">
           <p className="inline-error" role="alert">{result.message}</p>
           <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
         </div>
       ) : (
-        <div className="onboarding-workspace">
-          <section className="onboarding-queue" aria-label="Evidence review queue">
-            <div className="onboarding-queue__heading">
-              <h3>Evidence queue</h3>
-              <span>{result.kind === "ready" ? `${total.toLocaleString("en-KE")} total` : "Loading…"}</span>
+        <>
+          {result.kind === "loading" && <p className="access-request-queue__state">Loading evidence…</p>}
+          {result.kind === "ready" && items.length === 0 && <p className="access-request-queue__state">No current documents need review.</p>}
+          {items.length > 0 && <>
+            <div className="access-request-queue__columns" aria-hidden="true">
+              <span>Organization</span><span>Evidence</span><span>Status</span><span>Uploaded</span><span>Action</span>
             </div>
-            <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
-              {result.kind === "loading" && <p className="empty-inline">Loading evidence…</p>}
-              {result.kind === "ready" && items.length === 0 && <p className="empty-inline">No current documents need review.</p>}
+            <ul className="access-request-queue__list" aria-label="Submitted evidence">
               {items.map((item) => (
-                <button
-                  type="button"
-                  className={`onboarding-request-row${selectedId === item.id ? " onboarding-request-row--selected" : ""}`}
-                  key={item.id}
-                  onClick={() => setSelectedId(item.id)}
-                  aria-current={selectedId === item.id ? "true" : undefined}
-                >
-                  <span className="onboarding-request-row__top">
-                    <strong>{item.organization_name}</strong>
-                    <StatusBadge value={item.verification_status} />
-                  </span>
-                  <span>{formatStatus(item.document_type)} · v{item.version}</span>
-                  <span>{item.file_name}</span>
+                <li key={item.id} className="access-request-queue__row">
+                  <div className="access-request-queue__organization"><strong>{item.organization_name}</strong><span>{item.file_name}</span></div>
+                  <div className="access-request-queue__person"><strong>{formatStatus(item.document_type)}</strong><small>Version {item.version}</small></div>
+                  <div className="access-request-queue__status"><StatusBadge value={item.verification_status} /></div>
                   <time dateTime={item.uploaded_at}>{formatTimestamp(item.uploaded_at)}</time>
-                </button>
-              ))}
-            </div>
-            <QueuePagination offset={offset} total={total} loading={result.kind === "loading"} onChange={setOffset} />
-          </section>
-          <section className="onboarding-detail" aria-label="Selected evidence">
-            {!selected && result.kind === "ready" && <p className="empty-inline">Select a document to review.</p>}
-            {selected && (
-              <>
-                <div className="onboarding-detail__heading">
-                  <div>
-                    <p className="eyebrow">{formatStatus(selected.document_type)} · version {selected.version}</p>
-                    <h2>{selected.organization_name}</h2>
-                    <p>{selected.file_name}</p>
-                  </div>
-                  <StatusBadge value={selected.verification_status} />
-                </div>
-                <dl className="onboarding-contact-grid">
-                  <div><dt>Organization ID</dt><dd>{selected.organization_id}</dd></div>
-                  <div><dt>Uploaded</dt><dd>{formatTimestamp(selected.uploaded_at)}</dd></div>
-                  <div><dt>Size</dt><dd>{(selected.size_bytes / 1024).toFixed(0)} KB</dd></div>
-                  <div><dt>SHA-256</dt><dd>{selected.content_sha256}</dd></div>
-                </dl>
-                <section className="onboarding-subsection">
-                  <h3>Secure file review</h3>
-                  <p className="onboarding-help">The file is fetched only after you request it. Its integrity is checked by the API and its response is not publicly cached.</p>
-                  <button type="button" className="button button--secondary" disabled={previewBusy} onClick={() => void loadPreview()}>
-                    <FileCheck2 size={15} aria-hidden="true" /> {previewBusy ? "Loading secure preview…" : "Load secure preview"}
+                  <button id={`evidence-view-${item.id}`} type="button" className="button button--secondary access-request-queue__view"
+                    aria-haspopup="dialog" aria-label={`View evidence ${item.file_name} for ${item.organization_name}`} onClick={() => setSelectedId(item.id)}>
+                    <Eye size={16} aria-hidden="true" /> View
                   </button>
-                  {previewUrl && (
-                    <div className="evidence-preview" aria-live="polite">
-                      {selected.content_type === "application/pdf" ? (
-                        <a
-                          href={previewUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => setPreviewOpened(true)}
-                        >
-                          Open PDF preview in a new tab
-                        </a>
-                      ) : (
-                        <img
-                          src={previewUrl}
-                          alt={`Preview of ${selected.file_name}`}
-                          onLoad={() => setPreviewOpened(true)}
-                          onError={() => {
-                            setPreviewOpened(false);
-                            notifyError("The image preview could not be displayed; no review decision was saved.");
-                          }}
-                        />
-                      )}
-                    </div>
+                </li>
+              ))}
+            </ul>
+          </>}
+          <QueuePagination offset={offset} total={total} loading={result.kind === "loading"} onChange={setOffset} />
+        </>
+      )}
+      {selected && (
+        <AccessRequestDialog title={selected.file_name} eyebrow="Submitted evidence" metadata={`${formatStatus(selected.document_type)} · Version ${selected.version} · ${selected.organization_name}`} closeLabel="Close evidence details" onClose={closeDetail}>
+          <div className="access-request-detail">
+            <div className="access-request-detail__tab-panel">
+              <StatusBadge value={selected.verification_status} />
+            <dl className="onboarding-contact-grid">
+              <div><dt>Organization ID</dt><dd>{selected.organization_id}</dd></div>
+              <div><dt>Uploaded</dt><dd>{formatTimestamp(selected.uploaded_at)}</dd></div>
+              <div><dt>Size</dt><dd>{(selected.size_bytes / 1024).toFixed(0)} KB</dd></div>
+              <div><dt>SHA-256</dt><dd>{selected.content_sha256}</dd></div>
+            </dl>
+            <section className="onboarding-subsection">
+              <h3>Secure file review</h3>
+              <p className="onboarding-help">The file is fetched only after you request it. Its integrity is checked by the API and its response is not publicly cached.</p>
+              <button type="button" className="button button--secondary" disabled={previewBusy} onClick={() => void loadPreview()}>
+                <FileCheck2 size={15} aria-hidden="true" /> {previewBusy ? "Loading secure preview…" : "Load secure preview"}
+              </button>
+              {previewUrl && (
+                <div className="evidence-preview" aria-live="polite">
+                  {selected.content_type === "application/pdf" ? (
+                    <a
+                      href={previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setPreviewOpened(true)}
+                    >
+                      Open PDF preview in a new tab
+                    </a>
+                  ) : (
+                    <img
+                      src={previewUrl}
+                      alt={`Preview of ${selected.file_name}`}
+                      onLoad={() => setPreviewOpened(true)}
+                      onError={() => {
+                        setPreviewOpened(false);
+                        notifyError("The image preview could not be displayed; no review decision was saved.");
+                      }}
+                    />
                   )}
-                  {selected.rejection_reason && <p className="onboarding-warning onboarding-warning--plain">{selected.rejection_reason}</p>}
-                </section>
-                {selected.verification_status === "REUPLOAD_REQUIRED" ? (
-                  <p className="onboarding-warning onboarding-warning--plain">
-                    <AlertTriangle size={17} aria-hidden="true" />
-                    Waiting for the applicant to upload a replacement. This version cannot be approved.
-                  </p>
-                ) : (
-                  <section className="onboarding-subsection">
-                    <h3>Document decision</h3>
-                    <form className="onboarding-action-form" onSubmit={(event) => void submitReview(event)}>
-                      <label>
-                        <span>Decision</span>
-                        <select value={decision} onChange={(event) => setDecision(event.target.value)}>
-                          <option value="verify">Verify document</option>
-                          <option value="request_reupload">Request a replacement</option>
-                        </select>
-                      </label>
-                      <label>
-                        <span>Reason shown to the applicant (required)</span>
-                        <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} rows={3} />
-                      </label>
-                      <button type="submit" className="button button--primary" disabled={busy || !reason.trim() || !previewOpened}>
-                        <FileCheck2 size={15} aria-hidden="true" /> Save document decision
-                      </button>
-                      {!previewOpened && <p className="onboarding-help">Inspect the file before saving a decision.</p>}
-                    </form>
-                  </section>
-                )}
-              </>
+                </div>
+              )}
+              {selected.rejection_reason && <p className="onboarding-warning onboarding-warning--plain">{selected.rejection_reason}</p>}
+            </section>
+            {selected.verification_status === "REUPLOAD_REQUIRED" ? (
+              <p className="onboarding-warning onboarding-warning--plain">
+                <AlertTriangle size={17} aria-hidden="true" />
+                Waiting for the applicant to upload a replacement. This version cannot be approved.
+              </p>
+            ) : (
+              <section className="onboarding-subsection">
+                <h3>Document decision</h3>
+                <form className="onboarding-action-form" onSubmit={(event) => void submitReview(event)}>
+                  <label>
+                    <span>Decision</span>
+                    <select value={decision} onChange={(event) => setDecision(event.target.value)}>
+                      <option value="verify">Verify document</option>
+                      <option value="request_reupload">Request a replacement</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Reason shown to the applicant (required)</span>
+                    <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} rows={3} />
+                  </label>
+                  <button type="submit" className="button button--primary" disabled={busy || !reason.trim() || !previewOpened}>
+                    <FileCheck2 size={15} aria-hidden="true" /> Save document decision
+                  </button>
+                  {!previewOpened && <p className="onboarding-help">Inspect the file before saving a decision.</p>}
+                </form>
+              </section>
             )}
-            {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
-          </section>
-        </div>
+              {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
+            </div>
+          </div>
+        </AccessRequestDialog>
       )}
     </section>
   );
@@ -526,6 +547,7 @@ function FurtherVerificationQueue({
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<AsyncState<PageResult<VerificationRequest>>>({ kind: "loading" });
   const [selectedId, setSelectedId] = useState("");
+  const queueHeading = useRef<HTMLHeadingElement>(null);
   const [decision, setDecision] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -546,10 +568,9 @@ function FurtherVerificationQueue({
       controller.signal,
     ).then((value) => parsePage(value, parseVerificationRequest))
       .then((data) => {
+        if (controller.signal.aborted) return;
         setResult({ kind: "ready", data });
-        setSelectedId((current) => (
-          data.items.some((item) => item.id === current) ? current : data.items[0]?.id ?? ""
-        ));
+        setSelectedId((current) => data.items.some((item) => item.id === current) ? current : "");
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setResult({ kind: "error", message: failureMessage(failure) });
@@ -566,6 +587,13 @@ function FurtherVerificationQueue({
   const items = result.kind === "ready" ? result.data.items : [];
   const total = result.kind === "ready" ? result.data.total : 0;
   const selected = items.find((item) => item.id === selectedId) ?? null;
+  const closeDetail = () => {
+    setSelectedId("");
+    const triggerId = `verification-view-${selectedId}`;
+    window.requestAnimationFrame(() => {
+      (document.getElementById(triggerId) ?? queueHeading.current)?.focus({ preventScroll: true });
+    });
+  };
   const decisions = selected?.status === "SUBMITTED"
     ? ["under_review", "satisfied", "rejected"]
     : selected?.status === "UNDER_REVIEW"
@@ -607,6 +635,7 @@ function FurtherVerificationQueue({
       notifySuccess(`Further verification updated to ${formatStatus(response.status)}.`);
       setDecision("");
       setReason("");
+      closeDetail();
       setRetry((current) => current + 1);
     } catch (failure) {
       notifyError(failureMessage(failure));
@@ -616,125 +645,120 @@ function FurtherVerificationQueue({
   };
 
   return (
-    <section className="panel onboarding-panel">
-      <div className="onboarding-review-intro">
+    <section className="access-request-queue__card" aria-label="Further-verification queue">
+      <div className="access-request-queue__card-heading">
         <div>
-          <h2>Further-verification requests</h2>
-          <p>Only satisfy a request after every required evidence document has been individually verified.</p>
+          <p className="eyebrow">Verification queue</p>
+          <h2 ref={queueHeading} tabIndex={-1}>Further-verification requests</h2>
+          <p>Review the required documents and decide whether the requested evidence is complete.</p>
         </div>
-        <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>
-          <RefreshCw size={15} aria-hidden="true" /> Refresh
-        </button>
+        <div className="access-request-queue__filter-tools">
+          <span className="access-request-queue__count" role="status">{result.kind === "ready" ? `${total.toLocaleString("en-KE")} ${total === 1 ? "request" : "requests"}` : result.kind === "loading" ? "Loading…" : "Unavailable"}</span>
+          <button type="button" className="button button--secondary" disabled={result.kind === "loading"} onClick={() => setRetry((value) => value + 1)}>
+            <RefreshCw size={15} aria-hidden="true" /> Refresh
+          </button>
+        </div>
       </div>
       {result.kind === "error" ? (
-        <div className="onboarding-list-error">
+        <div className="access-request-queue__state">
           <p className="inline-error" role="alert">{result.message}</p>
           <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
         </div>
       ) : (
-        <div className="onboarding-workspace">
-          <section className="onboarding-queue" aria-label="Further-verification queue">
-            <div className="onboarding-queue__heading">
-              <h3>Verification queue</h3>
-              <span>{result.kind === "ready" ? `${total.toLocaleString("en-KE")} total` : "Loading…"}</span>
+        <>
+          {result.kind === "loading" && <p className="access-request-queue__state">Loading verification requests…</p>}
+          {result.kind === "ready" && items.length === 0 && <p className="access-request-queue__state">No further-verification requests are recorded.</p>}
+          {items.length > 0 && <>
+            <div className="access-request-queue__columns" aria-hidden="true">
+              <span>Organization</span><span>Application</span><span>Status</span><span>Requested</span><span>Action</span>
             </div>
-            <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
-              {result.kind === "loading" && <p className="empty-inline">Loading verification requests…</p>}
-              {result.kind === "ready" && items.length === 0 && <p className="empty-inline">No further-verification requests are recorded.</p>}
+            <ul className="access-request-queue__list" aria-label="Further-verification requests">
               {items.map((item) => (
-                <button
-                  type="button"
-                  className={`onboarding-request-row${selectedId === item.id ? " onboarding-request-row--selected" : ""}`}
-                  key={item.id}
-                  onClick={() => setSelectedId(item.id)}
-                  aria-current={selectedId === item.id ? "true" : undefined}
-                >
-                  <span className="onboarding-request-row__top">
-                    <strong>{item.organization_name}</strong>
-                    <StatusBadge value={item.status} />
-                  </span>
-                  <span>{item.application_reference} · {formatStatus(item.onboarding_method)}</span>
-                  <span>{item.requirements.length} required evidence type(s)</span>
+                <li key={item.id} className="access-request-queue__row">
+                  <div className="access-request-queue__organization"><strong>{item.organization_name}</strong><span>{item.application_reference}</span></div>
+                  <div className="access-request-queue__person"><strong>{formatStatus(item.onboarding_method)}</strong><small>{item.requirements.length} required evidence types</small></div>
+                  <div className="access-request-queue__status"><StatusBadge value={item.status} /></div>
                   <time dateTime={item.requested_at}>{formatTimestamp(item.requested_at)}</time>
-                </button>
+                  <button id={`verification-view-${item.id}`} type="button" className="button button--secondary access-request-queue__view"
+                    aria-haspopup="dialog" aria-label={`View verification ${item.application_reference} for ${item.organization_name}`} onClick={() => setSelectedId(item.id)}>
+                    <Eye size={16} aria-hidden="true" /> View
+                  </button>
+                </li>
               ))}
-            </div>
-            <QueuePagination offset={offset} total={total} loading={result.kind === "loading"} onChange={setOffset} />
-          </section>
-          <section className="onboarding-detail" aria-label="Selected further-verification request">
-            {!selected && result.kind === "ready" && <p className="empty-inline">Select a request to review.</p>}
-            {selected && (
-              <>
-                <div className="onboarding-detail__heading">
-                  <div>
-                    <p className="eyebrow">{formatStatus(selected.onboarding_method)} application · {selected.application_reference}</p>
-                    <h2>{selected.organization_name}</h2>
-                    <p>{selected.application_status} · Organization {selected.organization_id}</p>
-                  </div>
-                  <StatusBadge value={selected.status} />
-                </div>
-                <dl className="onboarding-contact-grid">
-                  <div><dt>Requested</dt><dd>{formatTimestamp(selected.requested_at)}</dd></div>
-                  <div><dt>Evidence submitted</dt><dd>{formatTimestamp(selected.submitted_at)}</dd></div>
-                  <div><dt>Current files</dt><dd>{selected.documents.length}</dd></div>
-                </dl>
-                <section className="onboarding-subsection">
-                  <h3>Applicant message</h3>
-                  <p className="onboarding-review-message">{selected.customer_message}</p>
-                </section>
-                <section className="onboarding-subsection">
-                  <h3>Required evidence</h3>
-                  {selected.requirements.length === 0
-                    ? <p className="onboarding-help">No evidence types were attached to this request.</p>
-                    : (
-                      <ul className="onboarding-evidence-status-list">
-                        {selected.requirements.map((requiredType) => {
-                          const submittedDocument = selected.documents.find((item) => item.document_type === requiredType);
-                          return (
-                            <li key={requiredType}>
-                              <span>{formatStatus(requiredType)}</span>
-                              {submittedDocument
-                                ? <StatusBadge value={submittedDocument.verification_status} />
-                                : <StatusBadge value="missing" />}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  <p className="onboarding-help">Review files in the Submitted evidence tab. The API also prevents a satisfied decision while any requested type lacks verified evidence.</p>
-                </section>
-                {selected.status === "REQUESTED" && (
-                  <p className="onboarding-warning onboarding-warning--plain">
-                    <AlertTriangle size={17} aria-hidden="true" />
-                    Waiting for the applicant to upload and submit the requested evidence.
-                  </p>
+            </ul>
+          </>}
+          <QueuePagination offset={offset} total={total} loading={result.kind === "loading"} onChange={setOffset} />
+        </>
+      )}
+      {selected && (
+        <AccessRequestDialog title={selected.organization_name} eyebrow="Further verification" metadata={`${selected.application_reference} · ${formatStatus(selected.onboarding_method)}`} closeLabel="Close verification details" onClose={closeDetail}>
+          <div className="access-request-detail">
+            <div className="access-request-detail__tab-panel">
+              <div className="access-request-detail__context">
+                <span>{formatStatus(selected.application_status)} · Organization {selected.organization_id}</span>
+                <StatusBadge value={selected.status} />
+              </div>
+            <dl className="onboarding-contact-grid">
+              <div><dt>Requested</dt><dd>{formatTimestamp(selected.requested_at)}</dd></div>
+              <div><dt>Evidence submitted</dt><dd>{formatTimestamp(selected.submitted_at)}</dd></div>
+              <div><dt>Current files</dt><dd>{selected.documents.length}</dd></div>
+            </dl>
+            <section className="onboarding-subsection">
+              <h3>Applicant message</h3>
+              <p className="onboarding-review-message">{selected.customer_message}</p>
+            </section>
+            <section className="onboarding-subsection">
+              <h3>Required evidence</h3>
+              {selected.requirements.length === 0
+                ? <p className="onboarding-help">No evidence types were attached to this request.</p>
+                : (
+                  <ul className="onboarding-evidence-status-list">
+                    {selected.requirements.map((requiredType) => {
+                      const submittedDocument = selected.documents.find((item) => item.document_type === requiredType);
+                      return (
+                        <li key={requiredType}>
+                          <span>{formatStatus(requiredType)}</span>
+                          {submittedDocument
+                            ? <StatusBadge value={submittedDocument.verification_status} />
+                            : <StatusBadge value="missing" />}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
-                {decisions.length > 0 && (
-                  <section className="onboarding-subsection">
-                    <h3>Verification decision</h3>
-                    <form className="onboarding-action-form" onSubmit={(event) => void submitReview(event)}>
-                      <label>
-                        <span>Decision</span>
-                        <select value={decision} onChange={(event) => setDecision(event.target.value)}>
-                          <option value="">Choose a decision</option>
-                          {decisions.map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
-                        </select>
-                      </label>
-                      <label>
-                        <span>Reason shown to the applicant (required)</span>
-                        <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={4000} rows={3} />
-                      </label>
-                      <button type="submit" className="button button--primary" disabled={busy || !decision || !reason.trim() || (decision === "satisfied" && !requiredEvidenceVerified)}>
-                        <FileCheck2 size={15} aria-hidden="true" /> Save verification decision
-                      </button>
-                    </form>
-                  </section>
-                )}
-              </>
+              <p className="onboarding-help">Review files in the Submitted evidence tab. The API also prevents a satisfied decision while any requested type lacks verified evidence.</p>
+            </section>
+            {selected.status === "REQUESTED" && (
+              <p className="onboarding-warning onboarding-warning--plain">
+                <AlertTriangle size={17} aria-hidden="true" />
+                Waiting for the applicant to upload and submit the requested evidence.
+              </p>
             )}
-            {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
-          </section>
-        </div>
+            {decisions.length > 0 && (
+              <section className="onboarding-subsection">
+                <h3>Verification decision</h3>
+                <form className="onboarding-action-form" onSubmit={(event) => void submitReview(event)}>
+                  <label>
+                    <span>Decision</span>
+                    <select value={decision} onChange={(event) => setDecision(event.target.value)}>
+                      <option value="">Choose a decision</option>
+                      {decisions.map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Reason shown to the applicant (required)</span>
+                    <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={4000} rows={3} />
+                  </label>
+                  <button type="submit" className="button button--primary" disabled={busy || !decision || !reason.trim() || (decision === "satisfied" && !requiredEvidenceVerified)}>
+                    <FileCheck2 size={15} aria-hidden="true" /> Save verification decision
+                  </button>
+                </form>
+              </section>
+            )}
+              {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
+            </div>
+          </div>
+        </AccessRequestDialog>
       )}
     </section>
   );
@@ -763,14 +787,14 @@ export function OnboardingReviewsPage({
   };
 
   return (
-    <>
-      <section className="page-intro">
+    <div className="access-request-queue">
+      <header className="access-request-queue__header">
         <div>
           <p className="eyebrow">Tenant management / onboarding</p>
           <h1>Onboarding evidence review</h1>
           <p>Review submitted organization documents and resolve further-verification requests before the application decision.</p>
         </div>
-      </section>
+      </header>
       <WorkspaceTabs current="evidence" onNavigate={onNavigate} />
       <nav className="onboarding-tabs onboarding-review-tabs" aria-label="Evidence review queues">
         <button
@@ -793,6 +817,6 @@ export function OnboardingReviewsPage({
       {view === "documents"
         ? <DocumentReviewQueue token={token} refreshKey={refreshKey} />
         : <FurtherVerificationQueue token={token} refreshKey={refreshKey} />}
-    </>
+    </div>
   );
 }

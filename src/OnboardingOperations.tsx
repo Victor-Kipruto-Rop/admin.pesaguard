@@ -1724,7 +1724,7 @@ export function AssistedRequestsPage({
       <WorkspaceTabs current={initialRequestType ? "assisted" : "requests"} onNavigate={onNavigate} />
       <section className="access-request-queue__card" aria-labelledby="access-request-queue-title">
         <div className="access-request-queue__card-heading">
-          <div><h2 id="access-request-queue-title" tabIndex={-1} ref={queueHeading}>Request queue</h2><p>Open a request to review its submission and manage next steps.</p></div>
+          <div><h2 id="access-request-queue-title" tabIndex={-1} ref={queueHeading}>{initialRequestType ? "Assisted request queue" : "Request queue"}</h2><p>Open a request to review its submission and manage next steps.</p></div>
           {result.kind === "ready" && <span className="access-request-queue__count" role="status">{total.toLocaleString("en-KE")} {total === 1 ? "request" : "requests"}</span>}
         </div>
         <form className="access-request-queue__filters" onSubmit={applyFilters}>
@@ -1751,7 +1751,7 @@ export function AssistedRequestsPage({
                   <span>Organization</span>
                   <input value={formFilters.organization} onChange={(event) => setFormFilters((value) => ({ ...value, organization: event.target.value }))} maxLength={200} autoComplete="organization" />
                 </label>
-                <label className="filter-field">
+                {!initialRequestType && <label className="filter-field">
                   <span>Request type</span>
                   <select value={formFilters.requestType} onChange={(event) => setFormFilters((value) => ({ ...value, requestType: event.target.value }))}>
                     <option value="">All types</option>
@@ -1759,7 +1759,7 @@ export function AssistedRequestsPage({
                     <option value="assisted_onboarding">Assisted onboarding</option>
                     <option value="legacy">Legacy</option>
                   </select>
-                </label>
+                </label>}
                 <label className="filter-field">
                   <span>Requested role</span>
                   <select value={formFilters.role} onChange={(event) => setFormFilters((value) => ({ ...value, role: event.target.value }))}>
@@ -2102,6 +2102,7 @@ export function OnboardingInvitationsPage({
   const [status, setStatus] = useState("");
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [result, setResult] = useState<AsyncState<{
     summary: Record<string, number>;
     items: ManagedInvitation[];
@@ -2126,6 +2127,7 @@ export function OnboardingInvitationsPage({
         controller.signal,
       ).then(parseManagedInvitations),
     ]).then(([summary, list]) => {
+      if (controller.signal.aborted) return;
       setResult({ kind: "ready", data: { summary, ...list } });
     }).catch((failure: unknown) => {
       if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
@@ -2134,94 +2136,146 @@ export function OnboardingInvitationsPage({
   }, [offset, retry, status, token, refreshKey]);
 
   const data = result.kind === "ready" ? result.data : null;
+  const invitation = data?.items.find((item) => item.id === selectedId);
+  const count = (value: number) => value.toLocaleString("en-KE");
+  const date = (value?: string | null) => value
+    ? formatTimestamp(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`)
+    : "Not recorded";
+  const delivery = (item: ManagedInvitation) => item.provider_status === "accepted" ? "Provider accepted" : formatStatus(item.provider_status ?? "not reported");
+  const metrics = [
+    ["total", "Total invitations"], ["pending_acceptance", "Awaiting acceptance"],
+    ["accepted", "Accepted"], ["expiring_soon", "Expiring soon"],
+  ];
+  const secondaryMetrics = [
+    ["expired", "Expired"], ["revoked", "Revoked"],
+    ["email_provider_accepted", "Accepted by email provider"], ["email_delivery_failed", "Email delivery failed"],
+  ];
+  const metricGroup = (values: string[][], summary: Record<string, number>) => (
+    <dl className="onboarding-queue-metrics">
+      {values.filter(([key]) => summary[key] !== undefined).map(([key, label]) => (
+        <div key={key}><dt>{label}</dt><dd>{count(summary[key])}</dd></div>
+      ))}
+    </dl>
+  );
+
   return (
-    <>
-      <section className="page-intro">
+    <div className="access-request-queue invitation-queue">
+      <header className="access-request-queue__header">
         <div>
-          <p className="eyebrow">Onboarding Management</p>
+          <p className="eyebrow">Onboarding management</p>
           <h1>Organization invitations</h1>
-          <p>Track delivery, expiration, acceptance, and revocation through the existing invitation workflow.</p>
+          <p>Track invitations from sending through acceptance, expiry, or revocation.</p>
         </div>
-      </section>
+        <button type="button" className="button button--secondary" disabled={result.kind === "loading"} onClick={() => setRetry((value) => value + 1)}>
+          <RefreshCw size={16} aria-hidden="true" /> Refresh
+        </button>
+      </header>
       <WorkspaceTabs current="invitations" onNavigate={onNavigate} />
-      {result.kind === "error" ? (
-        <section className="panel onboarding-panel">
-          <p className="inline-error" role="alert">{result.message}</p>
-          <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+      {data && (
+        <section className="invitation-queue__summary" aria-label="Invitation totals across all statuses">
+          {metricGroup(metrics, data.summary)}
+          <details className="access-request-queue__advanced">
+            <summary>More invitation totals <ChevronDown size={16} aria-hidden="true" /></summary>
+            {metricGroup(secondaryMetrics, data.summary)}
+          </details>
         </section>
-      ) : (
-        <>
-          <section className="onboarding-request-metrics" aria-label="Invitation totals" aria-busy={result.kind === "loading"}>
-            {[
-              ["total", "Total"],
-              ["pending_acceptance", "Pending"],
-              ["accepted", "Accepted"],
-              ["expired", "Expired"],
-              ["revoked", "Revoked"],
-              ["email_provider_accepted", "Provider accepted"],
-              ["email_delivery_failed", "Delivery failed"],
-              ["expiring_soon", "Expiring soon"],
-            ].map(([key, label]) => (
-              <div className="onboarding-request-metric" key={key}>
-                <span>{label}</span>
-                <strong>{data?.summary[key]?.toLocaleString("en-KE") ?? "—"}</strong>
-              </div>
-            ))}
-          </section>
-          <section className="panel onboarding-panel">
-            <div className="filter-bar">
-              <label className="filter-field">
-                <span>Invitation status</span>
-                <select value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
-                  <option value="">All statuses</option>
-                  <option value="pending">Pending</option>
-                  <option value="accepted">Accepted</option>
-                  <option value="expired">Expired</option>
-                  <option value="revoked">Revoked</option>
-                </select>
-              </label>
-              <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>
-                <RefreshCw size={15} aria-hidden="true" /> Refresh
-              </button>
-            </div>
-            {result.kind === "loading" ? (
-              <p className="empty-inline" role="status">Loading organization invitations…</p>
-            ) : data?.items.length === 0 ? (
-              <p className="empty-inline">No invitations match this status.</p>
-            ) : (
-              <div className="onboarding-invitation-table-wrap">
-                <table className="onboarding-invitation-table">
-                  <thead><tr><th>Organization</th><th>Invitee</th><th>Role</th><th>Delivery</th><th>Status</th><th>Created</th><th>Expires</th><th>Accepted</th></tr></thead>
-                  <tbody>
-                    {data?.items.map((invitation) => (
-                      <tr key={invitation.id}>
-                        <td><strong>{invitation.organization_name}</strong><small>{invitation.application_reference ?? invitation.organization_id}</small></td>
-                        <td>{invitation.email}</td>
-                        <td>{formatStatus(invitation.role)}</td>
-                        <td><StatusBadge value={invitation.provider_status ?? "not reported"} /></td>
-                        <td><StatusBadge value={invitation.status} /></td>
-                        <td>{formatTimestamp(invitation.created_at)}</td>
-                        <td>{formatTimestamp(invitation.expires_at)}</td>
-                        <td>{invitation.accepted_at ? formatTimestamp(invitation.accepted_at) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {data && (
-              <div className="table-footer">
-                <span>{data.total ? `${offset + 1}–${Math.min(offset + pageSize, data.total)} of ${data.total}` : "0 invitations"}</span>
-                <div className="pagination">
-                  <button type="button" aria-label="Previous invitation page" disabled={offset <= 0 || result.kind === "loading"} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
-                  <button type="button" aria-label="Next invitation page" disabled={offset + pageSize >= data.total || result.kind === "loading"} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
-                </div>
-              </div>
-            )}
-          </section>
-        </>
       )}
-    </>
+      <section className="access-request-queue__card" aria-labelledby="invitation-queue-title">
+        <div className="access-request-queue__card-heading">
+          <div><h2 id="invitation-queue-title">Invitation queue</h2><p>Open an invitation for its recipient, email status, and timeline.</p></div>
+          {data && <span className="access-request-queue__count" role="status">{count(data.total)} {data.total === 1 ? "invitation" : "invitations"}</span>}
+        </div>
+        <div className="access-request-queue__filters">
+          <div className="access-request-queue__quick-filters access-request-queue__quick-filters--compact">
+            <label className="filter-field">
+              <span>Invitation status</span>
+              <select aria-label="Invitation status" value={status} onChange={(event) => { setSelectedId(null); setStatus(event.target.value); setOffset(0); }}>
+                <option value="">All statuses</option>
+                <option value="pending">Pending</option>
+                <option value="accepted">Accepted</option>
+                <option value="expired">Expired</option>
+                <option value="revoked">Revoked</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        {result.kind === "error" && (
+          <div className="access-request-queue__state">
+            <p className="inline-error" role="alert">{result.message}</p>
+            <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+          </div>
+        )}
+        {result.kind === "loading" && <p className="access-request-queue__state" role="status">Loading organization invitations…</p>}
+        {data?.items.length === 0 && <p className="access-request-queue__state">No invitations match this status.</p>}
+        {data && data.items.length > 0 && (
+          <>
+            <div className="access-request-queue__columns" aria-hidden="true">
+              <span>Organization</span><span>Invitee</span><span>Status</span><span>Expires</span><span>Action</span>
+            </div>
+            <ul className="access-request-queue__list" aria-label="Organization invitations">
+              {data.items.map((item) => (
+                <li className="access-request-queue__row" key={item.id}>
+                  <div className="access-request-queue__organization">
+                    <strong>{item.organization_name}</strong><span>{item.application_reference ?? item.organization_id}</span>
+                  </div>
+                  <div className="access-request-queue__person"><strong>{item.email}</strong><span>{formatStatus(item.role)}</span></div>
+                  <div className="access-request-queue__status"><StatusBadge value={item.status} /><small>Email: {delivery(item)}</small></div>
+                  <time dateTime={item.expires_at}>{date(item.expires_at)}</time>
+                  <button type="button" className="button button--secondary access-request-queue__view" aria-haspopup="dialog"
+                    aria-label={`View invitation for ${item.email} at ${item.organization_name}`} onClick={() => setSelectedId(item.id)}>
+                    <Eye size={16} aria-hidden="true" /> View
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {data && data.total > 0 && (
+          <div className="access-request-queue__pagination table-footer">
+            <span>{data.items.length ? `${count(offset + 1)}–${count(offset + data.items.length)} of ${count(data.total)}` : `0 shown of ${count(data.total)}`}</span>
+            <div className="pagination">
+              <button type="button" aria-label="Previous invitation page" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
+              <button type="button" aria-label="Next invitation page" disabled={offset + pageSize >= data.total} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
+            </div>
+          </div>
+        )}
+      </section>
+      {invitation && (
+        <AccessRequestDialog key={invitation.id} title={invitation.organization_name} eyebrow="Invitation details"
+          metadata={invitation.application_reference ?? `Invitation ${invitation.id}`} closeLabel="Close invitation details" onClose={() => setSelectedId(null)}>
+          <div className="onboarding-detail access-request-detail">
+            <div className="access-request-detail__context"><StatusBadge value={invitation.status} /></div>
+            <div className="access-request-detail__tab-panel">
+              <section className="onboarding-subsection">
+                <h3>Recipient and access</h3>
+                <dl className="onboarding-information">
+                  <div><dt>Invitee</dt><dd>{invitation.email}</dd></div>
+                  <div><dt>Role</dt><dd>{formatStatus(invitation.role)}</dd></div>
+                  <div><dt>Invitation ID</dt><dd>{invitation.id}</dd></div>
+                  {invitation.application_reference && <div><dt>Application reference</dt><dd>{invitation.application_reference}</dd></div>}
+                  {invitation.created_by_user_id && <div><dt>Invited by user</dt><dd>{invitation.created_by_user_id}</dd></div>}
+                </dl>
+              </section>
+              <section className="onboarding-subsection">
+                <h3>Email delivery</h3>
+                <p><StatusBadge value={delivery(invitation)} /></p>
+                <p className="onboarding-help">Provider acceptance does not confirm inbox delivery or invitee acceptance.</p>
+              </section>
+              <section className="onboarding-subsection">
+                <h3>Invitation timeline</h3>
+                <dl className="onboarding-information">
+                  <div><dt>Created</dt><dd>{date(invitation.created_at)}</dd></div>
+                  <div><dt>Expires</dt><dd>{date(invitation.expires_at)}</dd></div>
+                  <div><dt>Accepted</dt><dd>{date(invitation.accepted_at)}</dd></div>
+                  {invitation.accepted_by_user_id && <div><dt>Accepted by user</dt><dd>{invitation.accepted_by_user_id}</dd></div>}
+                  {invitation.revoked_at && <div><dt>Revoked</dt><dd>{date(invitation.revoked_at)}</dd></div>}
+                </dl>
+              </section>
+            </div>
+          </div>
+        </AccessRequestDialog>
+      )}
+    </div>
   );
 }
 
@@ -2264,6 +2318,8 @@ export function OnboardingApplicationsPage({
 }) {
   const [status, setStatus] = useState(initialStatus);
   const [method, setMethod] = useState("");
+  const [draftStatus, setDraftStatus] = useState(initialStatus);
+  const [draftMethod, setDraftMethod] = useState("");
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<AsyncState<{ items: Application[]; total: number }>>({ kind: "loading" });
@@ -2272,7 +2328,13 @@ export function OnboardingApplicationsPage({
   const [linkedReference, setLinkedReference] = useState(() => title === "Organization applications"
     ? new URLSearchParams(window.location.search).get("reference")?.trim() ?? ""
     : "");
-  const [selectedReference, setSelectedReference] = useState("");
+  const [selectedApplication, setSelectedApplication] = useState<Application | null>(null);
+  const linkedToOpen = useRef(linkedReference);
+  const applicationTrigger = useRef<HTMLButtonElement | null>(null);
+  const queueTitle = useRef<HTMLHeadingElement>(null);
+  const selectedReference = selectedApplication?.application_reference ?? "";
+  const selectedTenantId = selectedApplication?.tenant_id;
+  const selectedOrganizationId = selectedApplication?.organization_id;
   const [decision, setDecision] = useState("");
   const [reason, setReason] = useState("");
   const [reopenReason, setReopenReason] = useState("");
@@ -2318,11 +2380,10 @@ export function OnboardingApplicationsPage({
           throw new Error("The API did not return the linked application. No other application was opened.");
         }
         setResult({ kind: "ready", data });
-        setSelectedReference((current) => (
-          data.items.some((item) => item.application_reference === current)
-            ? current
-            : data.items[0]?.application_reference || ""
-        ));
+        if (linkedToOpen.current && linkedToOpen.current === linkedReference) {
+          linkedToOpen.current = "";
+          if (data.items.length === 1) setSelectedApplication(data.items[0]);
+        }
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
@@ -2343,13 +2404,18 @@ export function OnboardingApplicationsPage({
       controller.signal,
     ).then(parseApplicationDetail)
       .then((data) => {
-        if (!controller.signal.aborted) setDetail({ kind: "ready", data });
+        if (controller.signal.aborted) return;
+        if (data.reference !== selectedReference || data.tenantId !== selectedTenantId || data.organizationId !== selectedOrganizationId) {
+          setDetail({ kind: "error", message: "The API returned a different application. No details or actions were opened." });
+          return;
+        }
+        setDetail({ kind: "ready", data });
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setDetail({ kind: "error", message: readFailure(failure) });
       });
     return () => controller.abort();
-  }, [refreshKey, retry, selectedReference, token]);
+  }, [refreshKey, retry, selectedReference, selectedTenantId, selectedOrganizationId, token]);
 
   useEffect(() => {
     if (!selected?.organization_id) {
@@ -2385,8 +2451,29 @@ export function OnboardingApplicationsPage({
 
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setStatus(draftStatus);
+    setMethod(draftMethod);
     setOffset(0);
     setRetry((value) => value + 1);
+  };
+
+  const viewApplication = (item: Application, trigger: HTMLButtonElement) => {
+    applicationTrigger.current = trigger;
+    setDetail(null);
+    setProvisioningResult(null);
+    setSelectedApplication(item);
+  };
+
+  const closeApplication = () => {
+    const trigger = applicationTrigger.current;
+    applicationTrigger.current = null;
+    const reference = selectedReference;
+    setSelectedApplication(null);
+    setDetail(null);
+    setProvisioningResult(null);
+    window.requestAnimationFrame(() =>
+      (trigger?.isConnected ? trigger : document.getElementById(`application-view-${reference}`) ?? queueTitle.current)?.focus({ preventScroll: true }),
+    );
   };
 
   const decisions = selected
@@ -2517,95 +2604,114 @@ export function OnboardingApplicationsPage({
   };
 
   return (
-    <>
-      <section className="page-intro">
+    <div className="access-request-queue application-queue">
+      <header className="access-request-queue__header">
         <div>
-          <p className="eyebrow">Tenant management / onboarding</p>
+          <p className="eyebrow">Onboarding management</p>
           <h1>{title}</h1>
-          <p>Review submitted self-service and assisted applications, request corrections, and recover failed provisioning.</p>
+          <p>Review submitted applications, request corrections, and check workspace activation.</p>
         </div>
-      </section>
+        <button type="button" className="button button--secondary" disabled={result.kind === "loading"} onClick={() => setRetry((value) => value + 1)}>
+          <RefreshCw size={16} aria-hidden="true" /> Refresh
+        </button>
+      </header>
       <WorkspaceTabs current="applications" onNavigate={onNavigate} />
-      <section className="panel onboarding-panel">
-        {linkedReference && <p className="onboarding-help">
+      <section className="access-request-queue__card" aria-labelledby="application-queue-title">
+        <div className="access-request-queue__card-heading">
+          <div><h2 id="application-queue-title" tabIndex={-1} ref={queueTitle}>Application queue</h2><p>Open an application to see its submitted revision, review decisions, and provisioning.</p></div>
+          {result.kind === "ready" && <span className="access-request-queue__count" role="status">{total.toLocaleString("en-KE")} {total === 1 ? "application" : "applications"}</span>}
+        </div>
+        {linkedReference && <p className="access-request-queue__state onboarding-help">
           Reviewing linked application <strong>{linkedReference}</strong>.{" "}
           <button type="button" className="button button--secondary" onClick={() => {
             const url = new URL(window.location.href);
             url.searchParams.delete("reference");
             window.history.replaceState(window.history.state, "", url);
             setLinkedReference("");
-            setSelectedReference("");
+            linkedToOpen.current = "";
+            closeApplication();
             setOffset(0);
           }}>Show all applications</button>
         </p>}
-        <form className="filter-bar" onSubmit={applyFilters}>
+        <form className="access-request-queue__filters" onSubmit={applyFilters}>
+          <div className="access-request-queue__quick-filters access-request-queue__quick-filters--compact">
           <label className="filter-field">
             <span>Application status</span>
-            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+            <select value={draftStatus} onChange={(event) => setDraftStatus(event.target.value)}>
               <option value="">{statusGroup ? "All approved statuses" : "All statuses"}</option>
               {(statusGroup ? ["APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE"] : ["SUBMITTED", "UNDER_REVIEW", "ACTION_REQUIRED", "APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE", "REJECTED", "EXPIRED", "WITHDRAWN"]).map((value) => <option value={value} key={value}>{formatStatus(value)}</option>)}
             </select>
           </label>
           <label className="filter-field">
             <span>Onboarding method</span>
-            <select value={method} onChange={(event) => setMethod(event.target.value)}>
+            <select value={draftMethod} onChange={(event) => setDraftMethod(event.target.value)}>
               <option value="">All methods</option><option value="SELF_SERVICE">Self-service</option><option value="ASSISTED">Assisted</option>
             </select>
           </label>
           <button type="submit" className="button button--primary filter-submit"><Search size={15} aria-hidden="true" /> Apply filters</button>
-          <button type="button" className="button button--secondary filter-submit" onClick={() => setRetry((value) => value + 1)}>
-            <RefreshCw size={15} aria-hidden="true" /> Refresh
-          </button>
+          </div>
         </form>
-        {result.kind === "error" ? (
-          <div className="onboarding-list-error">
+        {result.kind === "error" && (
+          <div className="access-request-queue__state">
             <p className="inline-error" role="alert">{result.message}</p>
             <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
           </div>
-        ) : (
-          <div className="onboarding-workspace onboarding-workspace--applications">
-            <section className="onboarding-queue" aria-label="Onboarding application queue">
-              <div className="onboarding-queue__heading">
-                <h2>Application queue</h2>
-                <span>{result.kind === "ready" ? `${total.toLocaleString("en-KE")} total` : "Loading…"}</span>
-              </div>
-              <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
-                {result.kind === "loading" && <p className="empty-inline">Loading applications…</p>}
-                {result.kind === "ready" && items.length === 0 && <p className="empty-inline">{linkedReference ? "The linked application is not available for formal review." : "No submitted applications match these filters."}</p>}
-                {items.map((item) => (
-                  <button
-                    type="button"
-                    className={`onboarding-request-row${selectedReference === item.application_reference ? " onboarding-request-row--selected" : ""}`}
-                    key={item.application_reference}
-                    onClick={() => setSelectedReference(item.application_reference)}
-                    aria-current={selectedReference === item.application_reference ? "true" : undefined}
-                  >
-                    <span className="onboarding-request-row__top"><strong>{item.organization_name}</strong><StatusBadge value={item.status} /></span>
-                    <span>{item.application_reference} · {formatStatus(item.method)}</span>
-                    <span>{item.submitted_at ? `Submitted ${formatTimestamp(item.submitted_at)}` : `Created ${formatTimestamp(item.created_at)}`}</span>
+        )}
+        {result.kind === "loading" && <p className="access-request-queue__state" role="status">Loading applications…</p>}
+        {result.kind === "ready" && items.length === 0 && <p className="access-request-queue__state">{linkedReference ? "The linked application is not available for formal review." : "No submitted applications match these filters."}</p>}
+        {items.length > 0 && (
+          <>
+            <div className="access-request-queue__columns" aria-hidden="true">
+              <span>Organization</span><span>Onboarding method</span><span>Status</span><span>Submitted</span><span>Action</span>
+            </div>
+            <ul className="access-request-queue__list" aria-label="Organization applications">
+              {items.map((item) => (
+                <li className="access-request-queue__row" key={item.application_reference}>
+                  <div className="access-request-queue__organization"><strong>{item.organization_name}</strong><span>{item.application_reference}</span></div>
+                  <div className="access-request-queue__person"><strong>{formatStatus(item.method)}</strong></div>
+                  <div className="access-request-queue__status"><StatusBadge value={item.status} /><small>{formatStatus(item.provisioning_status)}</small></div>
+                  <time dateTime={item.submitted_at ?? item.created_at}>{formatTimestamp(item.submitted_at ?? item.created_at)}</time>
+                  <button type="button" id={`application-view-${item.application_reference}`}
+                    className="button button--secondary access-request-queue__view" aria-haspopup="dialog"
+                    aria-label={`View ${item.organization_name}, application ${item.application_reference}`}
+                    onClick={(event) => viewApplication(item, event.currentTarget)}>
+                    <Eye size={16} aria-hidden="true" /> View
                   </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {result.kind === "ready" && total > 0 && (
+          <div className="access-request-queue__pagination table-footer">
+            <span>{items.length ? `${offset + 1}–${offset + items.length} of ${total}` : `0 shown of ${total}`}</span>
+            <div className="pagination">
+              <button type="button" aria-label="Previous application page" disabled={offset <= 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
+              <button type="button" aria-label="Next application page" disabled={offset + pageSize >= total} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
+            </div>
+          </div>
+        )}
+      </section>
+      {selectedApplication && (
+        <AccessRequestDialog key={selectedReference} title={selectedApplication.organization_name} eyebrow="Organization application"
+          metadata={`${selectedReference} · Tenant ${selectedApplication.tenant_id}`} closeLabel="Close application details" onClose={closeApplication}>
+          {!selected ? (
+            <p className="access-request-dialog__state" role="status">{result.kind === "loading" ? "Refreshing the application…" : "This application is no longer in the current queue."}</p>
+          ) : (
+            <section className="onboarding-detail access-request-detail" aria-label="Selected application">
+              <div className="access-request-detail__context"><span>{formatStatus(selected.method)}</span><StatusBadge value={selected.status} /></div>
+              <nav className="access-request-detail__tabs access-request-detail__jump" aria-label="Application detail sections">
+                {[
+                  ["application-profile", "Submitted profile"],
+                  ["application-review", "Review decision"],
+                  ["application-provisioning", "Provisioning & email"],
+                ].map(([id, label]) => (
+                  <button key={id} type="button" onClick={(event) => {
+                    event.currentTarget.closest("dialog")?.querySelector(`#${id}`)?.scrollIntoView({ block: "start" });
+                  }}>{label}</button>
                 ))}
-              </div>
-              <div className="table-footer">
-                <span>{total ? `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}` : "0 applications"}</span>
-                <div className="pagination">
-                  <button type="button" aria-label="Previous application page" disabled={offset <= 0 || result.kind === "loading"} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
-                  <button type="button" aria-label="Next application page" disabled={offset + pageSize >= total || result.kind === "loading"} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
-                </div>
-              </div>
-            </section>
-            <section className="onboarding-detail" aria-label="Selected application">
-              {!selected && result.kind === "ready" && <p className="empty-inline">Select an application to review it.</p>}
-              {selected && (
-                <>
-                  <div className="onboarding-detail__heading">
-                    <div>
-                      <p className="eyebrow">{formatStatus(selected.method)} application</p>
-                      <h2>{selected.organization_name}</h2>
-                      <p>{selected.application_reference} · Tenant {selected.tenant_id}</p>
-                    </div>
-                    <StatusBadge value={selected.status} />
-                  </div>
+              </nav>
+              <div className="access-request-detail__tab-panel">
                   <dl className="onboarding-contact-grid">
                     <div><dt>Organization ID</dt><dd>{selected.organization_id}</dd></div>
                     <div><dt>Submitted</dt><dd>{formatTimestamp(selected.submitted_at)}</dd></div>
@@ -2659,14 +2765,14 @@ export function OnboardingApplicationsPage({
                       <button
                         type="button"
                         className="button button--secondary"
-                        disabled={busy || !reopenReason.trim() || detail?.kind !== "ready"}
+                        disabled={busy || !reopenReason.trim() || !detailReady}
                         onClick={() => void reopenApplication()}
                       >
                         Reopen for review
                       </button>
                     </section>
                   )}
-                  <section className="onboarding-subsection">
+                  <section id="application-profile" className="onboarding-subsection">
                     <h3>Submitted business profile</h3>
                     {detail?.kind === "loading" && <p className="empty-inline">Loading submitted application details…</p>}
                     {detail?.kind === "error" && (
@@ -2674,6 +2780,9 @@ export function OnboardingApplicationsPage({
                         <p className="inline-error" role="alert">{detail.message}</p>
                         <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry details</button>
                       </div>
+                    )}
+                    {detail?.kind === "ready" && !detailReady && (
+                      <p className="inline-error" role="alert">The current application details do not match this queue record. Refresh before reviewing.</p>
                     )}
                     {detailReady && detail?.kind === "ready" && !detail.data.revision && (
                       <p className="empty-inline">No submitted application revision is available yet.</p>
@@ -2717,12 +2826,14 @@ export function OnboardingApplicationsPage({
                       </>
                     )}
                   </section>
+                  <div id="application-review" className="access-request-detail__tab-panel">
                   {selected.method === "ASSISTED" && (
                     <p className="onboarding-warning onboarding-warning--plain">
                       <AlertTriangle size={17} aria-hidden="true" />
                       Assisted applications enforce separation of duties: the reviewer cannot be the case preparer or assignee.
                     </p>
                   )}
+                  {decisions.length === 0 && <p className="onboarding-help">No review decisions are available at this status.</p>}
                   {decisions.length > 0 && !detailReady && <p className="onboarding-help" role="status">
                     Review decisions unlock after the current submitted details are confirmed.
                   </p>}
@@ -2780,6 +2891,8 @@ export function OnboardingApplicationsPage({
                       </form>
                     </section>
                   )}
+                  </div>
+                  <div id="application-provisioning" className="access-request-detail__tab-panel">
                   {canRetryProvisioning && (
                     <section className="onboarding-subsection">
                       <h3>Provisioning recovery</h3>
@@ -2848,13 +2961,14 @@ export function OnboardingApplicationsPage({
                   {selected.status === "ACTIVE" && (
                     <p className="onboarding-success"><CheckCircle2 size={16} aria-hidden="true" /> Application is active. The tenant app remains the authority for dashboard access.</p>
                   )}
-                </>
-              )}
-              {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
+                  </div>
+
+                {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
+              </div>
             </section>
-          </div>
-        )}
-      </section>
-    </>
+          )}
+        </AccessRequestDialog>
+      )}
+    </div>
   );
 }
