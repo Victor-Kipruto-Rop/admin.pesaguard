@@ -172,6 +172,10 @@ For the staging reviewer rollout, include [Core PR #172](https://github.com/Vict
    `VITE_PESAGUARD_API_BASE_URL` to its exact HTTPS API origin. The active client does
    not read `VITE_ADMIN_API_BASE_URL`. Never mix a staging Admin build and production
    API credentials. Deploy the built `dist/` with SPA routing for deep links.
+   When building the Admin Docker image, set the same origin using the
+   `VITE_PESAGUARD_API_BASE_URL` build argument. Setting it only on the running
+   Nginx container cannot change the already-built frontend.
+   A public 503 must be resolved in hosting/routing before API CORS can help.
 2. On the matching Core deployment, preserve the existing origins in
    `PESAGUARD_CORS_ALLOWED_ORIGINS` and include the exact HTTPS Admin origin (no
    trailing slash). Never use a wildcard. Reload the Core service using the
@@ -192,7 +196,8 @@ For the staging reviewer rollout, include [Core PR #172](https://github.com/Vict
 
    A protected route should return 401/403 without credentials, with the exact
    credentialed CORS headers; the sign-in and mutation preflights must also pass.
-   The check sends only GET and OPTIONS. It does not provision accounts or send mail.
+   The check also loads the onboarding deep link and the built JS asset. It sends
+   only GET and OPTIONS; it does not provision accounts or send mail.
 4. On staging, sign in as a separately provisioned Super Admin with verified email
    and session MFA. Use a different account to fill a synthetic tenant application.
    Verify that the draft is absent from formal review, then submit it and check the
