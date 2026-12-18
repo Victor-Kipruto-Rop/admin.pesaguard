@@ -47,7 +47,7 @@ function C2bControl({ connection, token, onSaved }: { connection: MpesaConnectio
     {enabled && !canEnable ? <p>Configuration and provider authorization must be verified before enabling this service.</p> : <>
       <label>Reason<textarea value={reason} onChange={event => { setReason(event.target.value); setFeedback(""); }} minLength={10} maxLength={500} required disabled={busy} /></label>
       <label className="operations-confirmation"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />I confirm this change for {connection.organization_name} ({connection.environment}).</label>
-      <button className="button button--primary" type="submit" disabled={busy || !confirmed || reason.trim().length < 10}>{busy ? "Saving…" : `${enabled ? "Enable" : "Disable"} C2B`}</button>
+      <button className={`button ${enabled ? "button--primary" : "button--danger"}`} type="submit" disabled={busy || !confirmed || reason.trim().length < 10}>{busy ? "Saving…" : `${enabled ? "Enable" : "Disable"} C2B`}</button>
     </>}
     {feedback && <p role="alert">{feedback}</p>}
   </form>;

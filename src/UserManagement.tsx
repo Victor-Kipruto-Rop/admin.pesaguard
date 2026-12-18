@@ -128,7 +128,7 @@ export function UserManagement({ token, administrators = false, currentUserId, r
           <label>Reason category<select value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)}>{["administrative_review", "security_review", "policy_compliance", "legal_requirement"].map((value) => <option value={value} key={value}>{formatStatus(value)}</option>)}</select></label>
           <p>{action === "restore" ? "The backend checks recovery restrictions before restoring access." : "This restricts sign-in and revokes active sessions. The last active organization owner cannot be suspended or disabled."}</p>
           <label className="operations-confirmation"><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} />I confirm this access change for {selected.username}.</label>
-          <button className="button button--primary" type="submit" disabled={!confirmed || busy}>{busy ? "Updating account…" : `${formatStatus(action)} account`}</button>
+          <button className={`button ${action === "restore" ? "button--primary" : "button--danger"}`} type="submit" disabled={!confirmed || busy}>{busy ? "Updating account…" : `${formatStatus(action)} account`}</button>
         </form>}
     </section>}
   </div>;

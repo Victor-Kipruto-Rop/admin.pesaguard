@@ -54,6 +54,11 @@ try {
       if (path === "/api/v1/auth/login/email-otp/resend") return send(403, { error: "login_email_mfa_required",
         login_challenge_resend_available_at: "2099-01-01T00:00:00Z" });
       if (path === "/api/v1/auth/login/email-otp/verify") { hasSession = true; return send(200, token); }
+      if (path === "/api/v1/admin/users") return send(200, { items: [{
+        id: "fixture-managed", tenant_id: "fixture-tenant", username: "Managed Fixture",
+        email: "managed@example.test", roles: ["owner"], status: "active", email_verified: true,
+        onboarding_completed: true, mfa_enabled: true, created_at: "2026-12-01T12:00:00Z",
+      }], total: 1, limit: 25, offset: 0 });
       if (path === "/api/auth/forgot-password") return send(202, { status: "accepted" });
       if (path === "/api/auth/reset-password") return send(200, { status: "success" });
       return send(200, {});
@@ -72,6 +77,15 @@ try {
       assert.match(surface[1], /blur/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     };
+    const buttonStyle = (locator) => locator.evaluate(el => {
+      const s = getComputedStyle(el);
+      return { color: s.color, fill: s.backgroundColor, image: s.backgroundImage, radius: s.borderRadius,
+        border: s.borderTopColor, height: s.minBlockSize, weight: s.fontWeight };
+    });
+    const developerPrimary = {
+      color: "rgb(21, 57, 45)", fill: "rgb(44, 179, 74)", image: "none", radius: "999px",
+      border: "rgb(38, 139, 67)", height: "46px", weight: "650",
+    };
     const signIn = async () => {
       await page.getByLabel("Email address", { exact: true }).fill("ADMIN@EXAMPLE.TEST");
       await page.getByLabel("Password", { exact: true }).fill("FixturePassword@2026");
@@ -81,6 +95,11 @@ try {
 
     await go("/");
     await assertGlass();
+    assert.deepEqual(await buttonStyle(page.getByRole("button", { name: "Sign in to administration" })), developerPrimary);
+    const authSecondary = await buttonStyle(page.getByRole("link", { name: "Continue with PesaGuard sign-in" }));
+    assert.equal(authSecondary.radius, "999px");
+    assert.equal(authSecondary.color, "rgb(23, 100, 58)");
+    assert.match(authSecondary.image, /linear-gradient/);
     if (process.env.AUTH_SCREENSHOT_DIRECTORY) {
       await page.screenshot({ path: process.env.AUTH_SCREENSHOT_DIRECTORY + "/" + width + ".png", fullPage: true });
     }
@@ -150,6 +169,27 @@ try {
     await header.waitFor({ state: "detached" });
     assert(traffic.filter((row) => row.path === "/api/v1/admin/session").length >= 2);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some((key) => /token|password|otp/i.test(key))), false);
+
+    await go("/users");
+    const manage = page.getByRole("button", { name: "Manage Managed Fixture" });
+    await manage.waitFor();
+    assert.deepEqual(await buttonStyle(page.getByRole("button", { name: "Search", exact: true })), developerPrimary);
+    const refresh = await buttonStyle(page.getByRole("button", { name: "Refresh", exact: true }));
+    assert.deepEqual(refresh, authSecondary);
+    assert.equal((await buttonStyle(manage)).radius, "999px");
+    await manage.click();
+    await page.getByLabel("Account action").selectOption("disable");
+    const disable = page.getByRole("button", { name: "Disable account", exact: true });
+    assert(await disable.isDisabled());
+    await page.getByLabel("I confirm this access change for Managed Fixture.").check();
+    assert(await disable.isEnabled());
+    const danger = await buttonStyle(disable);
+    assert.equal(danger.radius, "999px");
+    assert.equal(danger.color, "rgb(140, 38, 49)");
+    assert.notEqual(danger.image, refresh.image);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert(!traffic.some(row => /lifecycle|revoke|disable/.test(row.path) && row.data));
+
     console.log(`PASS ${width}px: glass sign-in, OTP, setup handoff, recovery and server-side Admin gate`);
     await ctx.close();
   }

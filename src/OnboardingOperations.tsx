@@ -1156,7 +1156,7 @@ function RequestDetailPanel({
             <div className="onboarding-action-form">
               <button type="button" className="button button--primary" disabled={busy} onClick={() => void reviewCertificate("verified")}>Verify certificate</button>
               <label><span>Reason if rejecting the certificate</span><textarea value={certificateReason} onChange={(event) => setCertificateReason(event.target.value)} maxLength={1000} rows={2} /></label>
-              <button type="button" className="button button--secondary" disabled={busy || !certificateReason.trim()} onClick={() => void reviewCertificate("rejected")}>Reject certificate</button>
+              <button type="button" className="button button--danger" disabled={busy || !certificateReason.trim()} onClick={() => void reviewCertificate("rejected")}>Reject certificate</button>
             </div>
           )}
           <p className="onboarding-help">Download and inspect the certificate before recording a review. Verification is required before approving this request.</p>
@@ -2540,7 +2540,7 @@ export function OnboardingApplicationsPage({
                         {decision === "request_verification" && <p className="onboarding-help">The applicant can submit this request after uploading every selected evidence type. Review those files in Evidence review.</p>}
                         <button
                           type="submit"
-                          className="button button--primary"
+                          className={`button ${decision === "reject" ? "button--danger" : "button--primary"}`}
                           disabled={busy || !decision || !reason.trim() || (decision === "request_verification" && evidenceRequired.length === 0)}
                         >
                           <FileCheck2 size={15} aria-hidden="true" /> Save review decision
