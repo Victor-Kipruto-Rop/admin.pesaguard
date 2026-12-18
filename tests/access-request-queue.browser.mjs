@@ -140,9 +140,14 @@ try {
       await page.getByRole("button", { name: "Previous request page" }).click();
       await a.waitFor();
 
-      await page.locator("summary").filter({ hasText: "More filters" }).click();
-      await page.getByLabel("Requested role", { exact: true }).selectOption("owner");
-      await page.getByRole("button", { name: "Apply advanced filters" }).click();
+      const advanced = page.locator(".access-request-queue__advanced");
+      await advanced.locator("summary").click();
+      assert.ok(await advanced.evaluate((element) => element.open));
+      await advanced.locator("label").filter({ hasText: "Requested role" }).locator("select").selectOption("owner");
+      await Promise.all([
+        page.waitForResponse((response) => new URL(response.url()).searchParams.get("requested_role") === "owner"),
+        advanced.getByRole("button", { name: "Apply advanced filters" }).click(),
+      ]);
       await page.locator("summary").filter({ hasText: "1 active" }).waitFor();
       assert.ok(requests.some((query) => query.get("requested_role") === "owner"));
       await page.getByRole("button", { name: "Clear filters" }).click();
