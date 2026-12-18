@@ -1939,6 +1939,7 @@ export default function App() {
     if (page === "assisted-requests" || page === "assisted-onboarding") {
       return (
         <AssistedRequestsPage
+          key={page}
           token={session.accessToken}
           onNavigate={navigate}
           refreshKey={refresh}

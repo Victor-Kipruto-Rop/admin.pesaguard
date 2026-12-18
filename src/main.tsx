@@ -10,6 +10,7 @@ import "./developer-button-system.css";
 import "./admin-notice-glass.css";
 import "./tenant-style-admin-sidebar.css";
 import "./access-request-overview.css";
+import "./access-request-queue.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

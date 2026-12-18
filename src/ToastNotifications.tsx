@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, GripVertical, Info, LoaderCircle, X } from "lucide-react";
 import {
   dismissToast as dismissQueuedToast,
@@ -42,6 +43,7 @@ export interface ToastUpdate {
 }
 
 interface ToastContextValue {
+  setToastHost: (host: HTMLElement | null) => void;
   notifyToast: (input: ToastInput) => string;
   notifyLoading: (title: string, message: string, options?: ToastOptions) => string;
   updateToast: (id: string, update: ToastUpdate) => void;
@@ -251,6 +253,7 @@ function ToastItem({ toast, onDismiss }: { toast: ToastNotification; onDismiss: 
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [queueState, setQueueState] = useState<ToastQueueState>({ visible: [], queue: [] });
+  const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
   const queueRef = useRef(queueState);
   const nextId = useRef(0);
 
@@ -315,6 +318,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [commit]);
 
   const contextValue = {
+    setToastHost,
     notifyToast,
     notifyLoading,
     updateToast,
@@ -326,12 +330,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     notifyInfo,
   };
 
+  const notifications = (
+    <ol className="toast-viewport" aria-label="Notifications" aria-live="off">
+      {queueState.visible.map((toast) => <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />)}
+    </ol>
+  );
+
   return (
     <ToastContext.Provider value={contextValue}>
       {children}
-      <ol className="toast-viewport" aria-label="Notifications" aria-live="off">
-        {queueState.visible.map((toast) => <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />)}
-      </ol>
+      {toastHost ? createPortal(notifications, toastHost) : notifications}
     </ToastContext.Provider>
   );
 }
