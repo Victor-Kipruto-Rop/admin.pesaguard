@@ -162,6 +162,7 @@ const navigation: NavSection[] = [
       { page: "onboarding-invitations", label: "Invitations" },
       { page: "onboarding", label: "Organization Applications" },
       { page: "assisted-onboarding", label: "Assisted Onboarding" },
+      { page: "onboarding-evidence", label: "Evidence Review" },
     ],
   },
   {

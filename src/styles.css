@@ -3865,8 +3865,3 @@ button.onboarding-request-metric:hover, button.onboarding-request-metric:focus-v
 .onboarding-request-timeline p { grid-column: 1 / -1; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1100px) { .onboarding-request-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .onboarding-request-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .onboarding-request-metric { min-height: 76px; padding: 12px; } }
-.onboarding-invitation-table-wrap { width: 100%; overflow-x: auto; }
-.onboarding-invitation-table { width: 100%; border-collapse: collapse; min-width: 920px; font-size: .82rem; }
-.onboarding-invitation-table th, .onboarding-invitation-table td { padding: 12px 10px; border-bottom: 1px solid #e8eee9; text-align: left; vertical-align: top; }
-.onboarding-invitation-table th { color: #53665c; font-size: .72rem; font-weight: 700; white-space: nowrap; }
-.onboarding-invitation-table td small { display: block; margin-top: 4px; color: #687970; overflow-wrap: anywhere; }

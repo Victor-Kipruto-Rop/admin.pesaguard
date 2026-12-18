@@ -51,7 +51,7 @@ try {
         requests.push(query);
         const ref = query.get("reference");
         const items = ref ? [first, second].filter((item) => item.reference === ref)
-          : query.get("offset") === "25" ? [second] : [first, second];
+          : query.get("request_type") === "assisted_onboarding" || query.get("offset") === "25" ? [second] : [first, second];
         data = { items, total: ref ? items.length : 26, reviewers: [], status_counts: {} };
       } else if (path === api + "/" + first.id || path === api + "/" + second.id) {
         assert.equal(request.headers().authorization, "Bearer fixture");
@@ -152,6 +152,17 @@ try {
       assert.ok(requests.some((query) => query.get("requested_role") === "owner"));
       await page.getByRole("button", { name: "Clear filters" }).click();
       await a.waitFor();
+
+      await page.goto(origin + "/onboarding/assisted");
+      await page.getByRole("heading", { name: "Assisted request queue" }).waitFor();
+      await b.waitFor();
+      assert.ok(requests.some((query) => query.get("request_type") === "assisted_onboarding"));
+      await page.locator(".access-request-queue__advanced summary").click();
+      assert.equal(await page.getByLabel("Request type", { exact: true }).count(), 0);
+      await b.click();
+      await dialog.getByRole("heading", { name: second.organization_name }).waitFor();
+      await dialog.getByText("Nakuru", { exact: true }).waitFor();
+      await dialog.getByRole("button", { name: "Close request details" }).click();
 
       await page.goto(`${url}?reference=${first.reference}`);
       await dialog.getByRole("heading", { name: first.organization_name }).waitFor();

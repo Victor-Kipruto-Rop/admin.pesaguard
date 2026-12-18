@@ -171,6 +171,7 @@ test("admin sidebar presents the requested hierarchy and disables unsupported de
     "onboarding-invitations",
     "onboarding",
     "assisted-onboarding",
+    "onboarding-evidence",
     "organizations",
     "active-tenants",
     "pending-tenants",

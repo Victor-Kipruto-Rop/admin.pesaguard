@@ -158,3 +158,23 @@ html:has(.access-request-dialog[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .access-request-dialog[open], .access-request-dialog::backdrop { animation: none; }
 }
+
+/* Formal review uses the same queue and drawer, with scroll targets for long evidence. */
+.access-request-queue__quick-filters--compact { grid-template-columns: repeat(2, minmax(130px, .5fr)) auto; justify-content: start; }
+.access-request-detail__jump + .access-request-detail__tab-panel > *,
+#application-profile, #application-review, #application-provisioning { scroll-margin-top: 62px; }
+#application-review:empty { display: none; }
+@container (max-width: 520px) {
+  .access-request-queue__quick-filters--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .access-request-queue__quick-filters--compact > label:first-child { grid-column: auto; }
+  .access-request-queue__quick-filters--compact > button { grid-column: 1 / -1; justify-self: start; }
+}
+
+.invitation-queue__summary { padding-top: 16px; }
+.onboarding-queue-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0; margin: 0; }
+.onboarding-queue-metrics > div { padding: 10px 13px; min-width: 0; border: 1px solid var(--ar-border); border-radius: 12px; background: var(--ar-glass); }
+.onboarding-queue-metrics dt { color: var(--ar-muted); font-size: .77rem; line-height: 1.35; overflow-wrap: anywhere; }
+.onboarding-queue-metrics dd { margin: 3px 0 0; font-size: 1.42rem; font-weight: 680; font-variant-numeric: tabular-nums; }
+@container (max-width: 620px) {
+  .onboarding-queue-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
