@@ -13,12 +13,14 @@ export default function AccessRequestDialog({
   eyebrow = "Request details",
   metadata,
   closeLabel = "Close request details",
+  closeDisabled = false,
   onClose,
   children,
 }: DrawerHeading & {
   eyebrow?: string;
   metadata?: string;
   closeLabel?: string;
+  closeDisabled?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -46,7 +48,7 @@ export default function AccessRequestDialog({
       className="access-request-dialog"
       aria-labelledby="access-request-dialog-title"
       aria-describedby={description ? "access-request-dialog-reference" : undefined}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onCancel={(event) => { event.preventDefault(); if (!closeDisabled) onClose(); }}
     >
       <div className="access-request-dialog__frame">
         <header className="access-request-dialog__header">
@@ -55,7 +57,7 @@ export default function AccessRequestDialog({
             <h2 id="access-request-dialog-title">{title ?? request?.organization_name}</h2>
             {description && <p id="access-request-dialog-reference">{description}</p>}
           </div>
-          <button ref={closeButton} type="button" className="access-request-dialog__close" onClick={onClose} aria-label={closeLabel}>
+          <button ref={closeButton} type="button" className="access-request-dialog__close" onClick={onClose} aria-label={closeLabel} disabled={closeDisabled}>
             <X size={20} aria-hidden="true" />
           </button>
         </header>
