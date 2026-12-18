@@ -70,7 +70,9 @@ import { parseOptionalAmounts } from "./moneyContract";
 const TransactionManagement = lazy(() => import("./TransactionManagement"));
 const PerformancePage = lazy(() => import("./PerformancePage"));
 const MpesaManagement = lazy(() => import("./MpesaManagement"));
-import { RolesPage, UserManagement } from "./UserManagement";
+const loadUserManagement = () => import("./UserManagement");
+const UserManagement = lazy(() => loadUserManagement().then(({ UserManagement }) => ({ default: UserManagement })));
+const RolesPage = lazy(() => loadUserManagement().then(({ RolesPage }) => ({ default: RolesPage })));
 import OrganizationActions from "./OrganizationActions";
 import { assertOrganizationDirectory, parseOrganizationDetail } from "./organizationContract";
 import { AdminSignInScreen, isAdminRecoveryLocation } from "./AdminSignInForm";
@@ -1813,8 +1815,8 @@ export default function App() {
 
   const renderWorkspace = () => {
     if (page === "transactions" || page === "transactions-c2b" || page === "transactions-b2b" || page === "transactions-b2c" || page === "transactions-stk" || page === "transactions-failed" || page === "transactions-reversals") return <TransactionManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} onNavigate={navigate} />;
-    if (page === "users" || page === "administrators") return <UserManagement key={page} token={session.accessToken} refreshKey={refresh} currentUserId={session.identity.id} administrators={page === "administrators"} />;
-    if (page === "roles") return <RolesPage token={session.accessToken} refreshKey={refresh} />;
+    if (page === "users" || page === "administrators") return <UserManagement key={page} token={session.accessToken} refreshKey={refresh} currentUserId={session.identity.id} administrators={page === "administrators"} onNavigate={navigate} />;
+    if (page === "roles") return <RolesPage token={session.accessToken} refreshKey={refresh} onNavigate={navigate} />;
     const tenantViews: Record<string, { status: string; title: string }> = {
       "active-tenants": { status: "active", title: "Active tenant organizations" },
       "pending-tenants": { status: "pending", title: "Pending tenant organizations" },

@@ -178,3 +178,26 @@ html:has(.access-request-dialog[open]) { overflow: hidden; }
 @container (max-width: 620px) {
   .onboarding-queue-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.user-management__filters { grid-template-columns: minmax(170px, 1fr) minmax(120px, .45fr) auto; }
+.user-management__filters--roles { grid-template-columns: minmax(170px, 1fr) minmax(120px, .4fr); }
+.user-management__role-grid { grid-template-columns: minmax(0, 1fr) minmax(0, .75fr) minmax(0, .7fr) 98px; }
+.user-management__boundaries { display: flex; align-items: flex-start; gap: 11px; padding: 13px 17px; }
+.user-management__boundaries svg { color: #27674e; flex: none; }
+.user-management__boundaries h2 { margin: 0 0 3px; font-size: .9rem; }
+.user-management__boundaries p { margin: 0; color: var(--ar-muted); font-size: .8rem; line-height: 1.5; }
+.user-management__permissions { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 7px; }
+.user-management__permissions li { padding: 6px 8px; border: 1px solid var(--ar-border); border-radius: 7px; background: rgba(232,244,237,.66); overflow-wrap: anywhere; }
+.user-management__permissions code { color: var(--ar-ink); font-size: .76rem; }
+.user-management__verification { color: var(--ar-muted); line-height: 1.4; }
+.access-request-dialog__close:disabled { opacity: .55; cursor: not-allowed; }
+@container (max-width: 780px) {
+  .user-management__account-grid .user-management__verification { grid-row: 2; grid-column: 1 / span 2; }
+  .user-management__role-grid.access-request-queue__row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+}
+@container (max-width: 485px) {
+  .user-management__filters { grid-template-columns: minmax(0, 1fr); }
+  .user-management__filters > button { justify-self: start; grid-column: auto; }
+  .user-management__account-grid .user-management__verification { grid-column: 1; grid-row: 4; }
+  .user-management__role-grid.access-request-queue__row { grid-template-columns: minmax(0, 1fr) auto; }
+}
