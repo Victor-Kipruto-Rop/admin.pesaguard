@@ -102,10 +102,9 @@ try {
     await go("/");
     await assertGlass();
     assert.deepEqual(await buttonStyle(page.getByRole("button", { name: "Sign in to administration" })), developerPrimary);
-    const authSecondary = await buttonStyle(page.getByRole("link", { name: "Continue with PesaGuard sign-in" }));
-    assert.equal(authSecondary.radius, "999px");
-    assert.equal(authSecondary.color, "rgb(23, 100, 58)");
-    assert.match(authSecondary.image, /linear-gradient/);
+    assert.equal(await page.getByRole("link", { name: "Continue with PesaGuard sign-in" }).count(), 0);
+    assert.equal(await page.locator('a[href*="/auth/google"]').count(), 0);
+    await page.getByRole("button", { name: "I already signed in · check session" }).waitFor();
     if (process.env.AUTH_SCREENSHOT_DIRECTORY) {
       await page.screenshot({ path: process.env.AUTH_SCREENSHOT_DIRECTORY + "/" + width + ".png", fullPage: true });
     }
@@ -193,7 +192,9 @@ try {
     await manage.waitFor();
     assert.deepEqual(await buttonStyle(page.getByRole("button", { name: "Search", exact: true })), developerPrimary);
     const refresh = await buttonStyle(page.getByRole("button", { name: "Refresh", exact: true }));
-    assert.deepEqual(refresh, authSecondary);
+    assert.equal(refresh.radius, "999px");
+    assert.equal(refresh.color, "rgb(23, 100, 58)");
+    assert.match(refresh.image, /linear-gradient/);
     assert.equal((await buttonStyle(manage)).radius, "999px");
     await manage.click();
     await page.getByLabel("Account action").selectOption("disable");

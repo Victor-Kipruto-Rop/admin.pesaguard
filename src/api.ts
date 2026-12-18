@@ -395,10 +395,6 @@ export async function endAdminSession(
   activeSession = null;
 }
 
-export function googleSignInUrl(): string {
-  return `${apiUrl("/api/v1/auth/google")}?next=%2F`;
-}
-
 export function emailTemplatePreviewPath(templateKey: string): string {
   return `/communications/email-templates/preview/${encodeURIComponent(templateKey)}`;
 }
