@@ -27,6 +27,8 @@ import {
   LogOut,
   Mail,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   ScrollText,
   Search,
@@ -1796,6 +1798,7 @@ export default function App() {
   }
 
   const session = auth.session;
+  const compactSidebar = collapsed && !mobileSidebarOpen;
   const currentPage = page === "organization-detail" ? "organizations" : page;
   const currentSection = navigation.find(section => section.items.some(item => item.page === currentPage));
   const currentLabel = currentSection?.items.find(item => item.page === currentPage)?.label ?? "Workspace";
@@ -1959,7 +1962,7 @@ export default function App() {
   };
 
   return (
-    <div className={`admin-shell${collapsed ? " admin-shell--collapsed" : ""}`}>
+    <div className={`admin-shell${compactSidebar ? " admin-shell--collapsed" : ""}`}>
       <a className="workspace-skip" href="#main-content">Skip to workspace</a>
       <aside
         ref={mobileSidebar}
@@ -1972,31 +1975,41 @@ export default function App() {
         <div className="sidebar-brand">
           <a href="/" className="brand-lockup" aria-label="PesaGuard Platform Control Centre" onClick={(event) => { event.preventDefault(); navigate("overview"); }}>
             <span className="brand-mark" aria-hidden="true"><img src="/pesaguard-brand-mark.svg" alt="" /></span>
-            {!collapsed && <span className="brand-copy"><span className="brand-word"><span className="brand-word__pesa">Pesa</span><span className="brand-word__guard">Guard</span></span><small>Platform Control Centre</small></span>}
+            {!compactSidebar && <span className="brand-copy"><span className="brand-word"><span className="brand-word__pesa">Pesa</span><span className="brand-word__guard">Guard</span></span></span>}
           </a>
           <button className="mobile-sidebar-close icon-button" type="button" aria-label="Close navigation" onClick={closeMobileSidebar}>
             <X size={18} aria-hidden="true" />
           </button>
-          <button className="collapse-button" type="button" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setCollapsed((value) => !value)}>
-            {collapsed ? <ChevronRight size={17} aria-hidden="true" /> : <ChevronLeft size={17} aria-hidden="true" />}
+          <button className="collapse-button" type="button" aria-label={compactSidebar ? "Expand sidebar" : "Collapse sidebar"} aria-controls="admin-sidebar" aria-expanded={!compactSidebar} onClick={() => setCollapsed((value) => !value)}>
+            {compactSidebar ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </button>
         </div>
-        <div className="sidebar-environment"><span className="environment-dot" />{!collapsed && <span>{auth.isDevelopmentPreview ? "Developer preview" : import.meta.env.DEV ? "Local API console" : "API console"}</span>}</div>
+        <div className="sidebar-identity" role="group" aria-label="Admin workspace" title={compactSidebar ? session.identity.username : undefined}>
+          <span className="avatar" aria-hidden="true">{session.identity.username.slice(0, 1).toUpperCase()}</span>
+          {!compactSidebar && <>
+            <span className="sidebar-identity__copy"><strong>{session.identity.username}</strong><small>{auth.isDevelopmentPreview ? "Developer preview" : "Platform administration"}</small></span>
+            <span className={`sidebar-identity__dot${auth.isDevelopmentPreview ? "" : " sidebar-identity__dot--live"}`}
+              role="img" aria-label={auth.isDevelopmentPreview ? "Preview workspace" : "Authenticated platform session"} />
+          </>}
+        </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {visibleNavigation.map((section, index) => {
             const sectionId = `sidebar-section-${index}`;
-            const expanded = !collapsed && expandedSection === section.title;
+            const expanded = !compactSidebar && expandedSection === section.title;
             const SectionIcon = section.icon;
+            const containsActivePage = section.items.some((item) => item.page === currentPage);
             return (
               <section className="nav-section" key={section.title}>
                 <button
                   type="button"
                   className="nav-section-toggle"
+                  data-active={containsActivePage || undefined}
                   aria-expanded={expanded}
                   aria-controls={sectionId}
-                  title={collapsed ? section.title : undefined}
+                  title={compactSidebar ? section.title : undefined}
+                  aria-label={compactSidebar ? section.title : undefined}
                   onClick={() => {
-                    if (collapsed) {
+                    if (compactSidebar) {
                       setCollapsed(false);
                       setExpandedSection(section.title);
                       return;
@@ -2004,9 +2017,9 @@ export default function App() {
                     setExpandedSection((current) => current === section.title ? "" : section.title);
                   }}
                 >
-                  <SectionIcon size={17} aria-hidden="true" />
-                  {!collapsed && <span className="nav-section-toggle__label">{section.title}</span>}
-                  {!collapsed && <ChevronDown className="nav-section-chevron" size={14} aria-hidden="true" />}
+                  <SectionIcon size={18} strokeWidth={1.8} aria-hidden="true" />
+                  {!compactSidebar && <span className="nav-section-toggle__label">{section.title}</span>}
+                  {!compactSidebar && <ChevronDown className="nav-section-chevron" size={14} aria-hidden="true" />}
                 </button>
                 <div className="nav-section-items" id={sectionId} hidden={!expanded}>
                   {section.items.map((item) => {
@@ -2058,22 +2071,16 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-          {!collapsed && <button type="button" className="navigation-availability" aria-pressed={showUnavailable} onClick={() => setShowUnavailable(value => !value)}>{showUnavailable ? "Hide unavailable modules" : "Show unavailable modules"}</button>}
-          {!collapsed && (
-            <div className="sidebar-identity">
-              <span className="avatar">{session.identity.username.slice(0, 1).toUpperCase()}</span>
-              <span className="sidebar-identity__copy"><strong>{session.identity.username}</strong><small>{auth.isDevelopmentPreview ? "Developer preview" : "Platform Administrator"}</small></span>
-            </div>
-          )}
+          {!compactSidebar && <button type="button" className="navigation-availability" aria-pressed={showUnavailable} onClick={() => setShowUnavailable(value => !value)}>{showUnavailable ? "Hide unavailable modules" : "Show unavailable modules"}</button>}
           <button
             type="button"
             className="nav-item nav-item--logout"
             aria-label="Logout"
-            title={collapsed ? "Logout" : undefined}
+            title={compactSidebar ? "Logout" : undefined}
             onClick={() => void signOut()}
           >
             <LogOut size={17} aria-hidden="true" />
-            {!collapsed && <span className="nav-item__label">Logout</span>}
+            {!compactSidebar && <span className="nav-item__label">Logout</span>}
           </button>
         </div>
       </aside>
