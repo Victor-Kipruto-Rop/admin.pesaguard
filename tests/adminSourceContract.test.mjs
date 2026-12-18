@@ -259,7 +259,8 @@ test("email template previews use stable routes, real admin sessions, and no del
 });
 
 test("onboarding Operations pages are directly reachable and use the authenticated workflow APIs", () => {
-  assert.match(appSource, /"assisted-requests": "\/onboarding\/access-requests"/);
+  assert.match(appSource, /"assisted-requests": ACCESS_REQUESTS_PATH/);
+  assert.match(onboardingSource, /const ACCESS_REQUESTS_PATH = "\/onboarding\/access-requests"/);
   assert.match(appSource, /onboarding: "\/onboarding"/);
   assert.match(onboardingSource, /new URLSearchParams\(window\.location\.search\)\.get\("reference"\)/);
   assert.match(onboardingSource, /\/api\/v1\/auth\/onboarding\/admin\/applications/);

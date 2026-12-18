@@ -76,6 +76,7 @@ import { assertOrganizationDirectory, parseOrganizationDetail } from "./organiza
 import { AdminSignInScreen, isAdminRecoveryLocation } from "./AdminSignInForm";
 import { parseControlCentreIdentity } from "./identityRole";
 import {
+  ACCESS_REQUESTS_PATH,
   AccessRequestsOverviewPage,
   AssistedRequestsPage,
   OnboardingApplicationsPage,
@@ -482,7 +483,7 @@ const pagePaths: Record<AdminPage, string> = {
   "onboarding-invitations": "/onboarding/invitations",
   onboarding: "/onboarding",
   "onboarding-evidence": "/onboarding/evidence",
-  "assisted-requests": "/onboarding/access-requests",
+  "assisted-requests": ACCESS_REQUESTS_PATH,
   "assisted-onboarding": "/onboarding/assisted",
   "contact-inbox": "/contact-inbox",
   transactions: "/transactions",

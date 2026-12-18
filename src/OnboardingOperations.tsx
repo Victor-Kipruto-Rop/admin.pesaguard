@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
+  ChevronDown,
+  Inbox,
+  Layers3,
   FileCheck2,
   RefreshCw,
   Search,
   UserPlus,
+  Users,
 } from "lucide-react";
 import { AdminApiError, adminDownload, adminMutation, adminRequest } from "./api";
 import { formatStatus, formatTimestamp } from "./format";
@@ -132,6 +138,45 @@ type AccessRequestOverview = {
     created_at: string;
   }>;
 };
+export const ACCESS_REQUESTS_PATH = "/onboarding/access-requests";
+
+const accessRequestStatusGroups = [
+  {
+    title: "In progress",
+    statuses: [
+      ["RECEIVED", "Newly submitted"],
+      ["CONTACT_PENDING", "Contact pending"],
+      ["CONTACTED", "Contacted"],
+      ["IN_PROGRESS", "Under review"],
+      ["ON_HOLD", "Awaiting information"],
+      ["APPROVED", "Approved"],
+      ["CONVERTED_TO_CASE", "In onboarding"],
+    ],
+  },
+  {
+    title: "Closed outcomes",
+    statuses: [
+      ["FULFILLED", "Fulfilled"],
+      ["REJECTED", "Rejected"],
+      ["CANCELLED", "Cancelled"],
+      ["EXPIRED", "Expired"],
+      ["CLOSED", "Closed (legacy)"],
+      ["DUPLICATE", "Duplicates"],
+      ["SPAM", "Spam"],
+    ],
+  },
+] as const;
+
+const accessRequestStatuses = accessRequestStatusGroups.flatMap((group) =>
+  group.statuses.map(([status]) => status as string),
+);
+
+const accessRequestHref = (key: "status" | "reference", value: string) =>
+  `${ACCESS_REQUESTS_PATH}?${new URLSearchParams({ [key]: value })}`;
+
+const isOverviewCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 type ManagedInvitation = {
   id: string;
   organization_id: string;
@@ -410,12 +455,13 @@ function parseAssistedRequests(value: unknown): AssistedRequestList {
 function parseAccessRequestOverview(value: unknown): AccessRequestOverview {
   if (
     !isRecord(value)
-    || typeof value.total !== "number"
-    || typeof value.actionable !== "number"
+    || !isOverviewCount(value.total)
+    || !isOverviewCount(value.actionable)
     || !isRecord(value.status_counts)
+    || !Object.values(value.status_counts).every(isOverviewCount)
     || !Array.isArray(value.recent_requests)
     || !isRecord(value.review_workload)
-    || typeof value.review_workload.unassigned !== "number"
+    || !isOverviewCount(value.review_workload.unassigned)
     || !Array.isArray(value.review_workload.reviewers)
     || !Array.isArray(value.recent_activity)
   ) {
@@ -440,7 +486,7 @@ function parseAccessRequestOverview(value: unknown): AccessRequestOverview {
     && typeof reviewer.id === "string"
     && typeof reviewer.name === "string"
     && typeof reviewer.email === "string"
-    && typeof reviewer.open_requests === "number");
+    && isOverviewCount(reviewer.open_requests));
   if (reviewers.length !== value.review_workload.reviewers.length) {
     throw new Error("The access-request overview returned malformed reviewer workload.");
   }
@@ -456,7 +502,7 @@ function parseAccessRequestOverview(value: unknown): AccessRequestOverview {
     throw new Error("The access-request overview returned malformed activity.");
   }
   const statusCounts = Object.fromEntries(
-    Object.entries(value.status_counts).filter((entry): entry is [string, number] => typeof entry[1] === "number"),
+    Object.entries(value.status_counts).filter((entry): entry is [string, number] => isOverviewCount(entry[1])),
   );
   return {
     total: value.total,
@@ -1504,18 +1550,22 @@ export function AssistedRequestsPage({
   refreshKey: number;
   initialRequestType?: string;
 }) {
-  const [filters, setFilters] = useState(() => ({
-    status: "",
-    requestType: initialRequestType,
-    duplicate: "",
-    search: "",
-    organization: "",
-    role: "",
-    submittedAfter: "",
-    submittedBefore: "",
-    sort: "newest",
-    reference: new URLSearchParams(window.location.search).get("reference") ?? "",
-  }));
+  const [filters, setFilters] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const linkedStatus = params.get("status") ?? "";
+    return {
+      status: accessRequestStatuses.includes(linkedStatus) ? linkedStatus : "",
+      requestType: initialRequestType,
+      duplicate: "",
+      search: "",
+      organization: "",
+      role: "",
+      submittedAfter: "",
+      submittedBefore: "",
+      sort: "newest",
+      reference: params.get("reference")?.trim() ?? "",
+    };
+  });
   const [formFilters, setFormFilters] = useState(filters);
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -1549,6 +1599,13 @@ export function AssistedRequestsPage({
       controller.signal,
     ).then(parseAssistedRequests)
       .then((data) => {
+        if (controller.signal.aborted) return;
+        const reference = filters.reference.trim().toUpperCase();
+        if (reference && data.items.some((item) => item.reference !== reference)) {
+          setSelectedId("");
+          setResult({ kind: "error", message: "The API did not return the requested reference. No other request was opened." });
+          return;
+        }
         setResult({ kind: "ready", data });
         setSelectedId((current) => (
           data.items.some((item) => item.id === current) ? current : data.items[0]?.id || ""
@@ -1558,7 +1615,7 @@ export function AssistedRequestsPage({
         if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
       });
     return () => controller.abort();
-  }, [query, refreshKey, retry, token]);
+  }, [filters.reference, query, refreshKey, retry, token]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -1613,7 +1670,7 @@ export function AssistedRequestsPage({
             <span>Request status</span>
             <select value={formFilters.status} onChange={(event) => setFormFilters((value) => ({ ...value, status: event.target.value }))}>
               <option value="">All statuses</option>
-              {["RECEIVED", "CONTACT_PENDING", "CONTACTED", "IN_PROGRESS", "ON_HOLD", "APPROVED", "REJECTED", "CONVERTED_TO_CASE", "FULFILLED", "CANCELLED", "EXPIRED", "CLOSED", "DUPLICATE", "SPAM"].map((status) => <option key={status} value={status}>{formatStatus(status)}</option>)}
+              {accessRequestStatuses.map((status) => <option key={status} value={status}>{formatStatus(status)}</option>)}
             </select>
           </label>
           <label className="filter-field">
@@ -1741,120 +1798,207 @@ export function AccessRequestsOverviewPage({
       token,
       controller.signal,
     ).then(parseAccessRequestOverview)
-      .then((data) => setResult({ kind: "ready", data }))
+      .then((data) => {
+        if (!controller.signal.aborted) setResult({ kind: "ready", data });
+      })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
+        if (!controller.signal.aborted) {
+          const message = failure instanceof AdminApiError && (failure.status === 0 || failure.status >= 500)
+            ? "The onboarding overview is temporarily unavailable. Try refreshing in a moment."
+            : readFailure(failure);
+          setResult({ kind: "error", message });
+        }
       });
     return () => controller.abort();
   }, [refreshKey, retry, token]);
 
   const overview = result.kind === "ready" ? result.data : null;
-  const statuses = [
-    ["RECEIVED", "Newly submitted"],
-    ["IN_PROGRESS", "Under review"],
-    ["ON_HOLD", "Awaiting information"],
-    ["APPROVED", "Approved"],
-    ["REJECTED", "Rejected"],
-    ["CONVERTED_TO_CASE", "In onboarding"],
-    ["FULFILLED", "Fulfilled"],
-    ["CANCELLED", "Cancelled"],
-    ["EXPIRED", "Expired"],
-    ["CLOSED", "Closed (legacy)"],
-    ["DUPLICATE", "Duplicates"],
-    ["SPAM", "Spam"],
-  ] as const;
+  const refresh = () => setRetry((value) => value + 1);
+  const count = (value: number) => value.toLocaleString("en-KE");
+  const reviewers = overview ? [...overview.review_workload.reviewers].sort(
+    (a, b) => b.open_requests - a.open_requests || a.name.localeCompare(b.name),
+  ) : [];
+  const extraCounts = overview ? Object.entries(overview.status_counts).filter(
+    ([status]) => !accessRequestStatuses.includes(status),
+  ) : [];
 
   return (
-    <>
-      <section className="page-intro">
+    <div className="access-overview">
+      <header className="access-overview__header">
         <div>
-          <p className="eyebrow">Onboarding Management</p>
+          <p className="eyebrow">Onboarding management</p>
           <h1>Access request overview</h1>
-          <p>Live workload, request status, and recent administrative activity.</p>
+          <p>See what needs attention, who is handling it, and what changed recently.</p>
         </div>
-      </section>
+        <div className="access-overview__actions">
+          <button type="button" className="button button--secondary" onClick={refresh} disabled={result.kind === "loading"}>
+            <RefreshCw size={16} aria-hidden="true" /> Refresh
+          </button>
+          <a className="button button--primary" href={ACCESS_REQUESTS_PATH}>
+            Open request queue <ArrowRight size={16} aria-hidden="true" />
+          </a>
+        </div>
+      </header>
       <WorkspaceTabs current="overview" onNavigate={onNavigate} />
-      {result.kind === "error" ? (
-        <section className="panel onboarding-panel">
-          <p className="inline-error" role="alert">{result.message}</p>
-          <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
-        </section>
-      ) : (
-        <>
-          <section className="onboarding-request-metrics" aria-label="Access request dashboard metrics" aria-busy={result.kind === "loading"}>
-            <div className="onboarding-request-metric"><span>Total requests</span><strong>{overview?.total.toLocaleString("en-KE") ?? "—"}</strong></div>
-            <div className="onboarding-request-metric"><span>Actionable</span><strong>{overview?.actionable.toLocaleString("en-KE") ?? "—"}</strong></div>
-            {statuses.map(([status, label]) => (
-              <div className="onboarding-request-metric" key={status}>
-                <span>{label}</span>
-                <strong>{overview?.status_counts[status]?.toLocaleString("en-KE") ?? (result.kind === "ready" ? "0" : "—")}</strong>
-              </div>
-            ))}
+      <div className="access-overview__content" aria-busy={result.kind === "loading"}>
+        {result.kind === "loading" && (
+          <p className="access-overview__state" role="status">Loading onboarding overview…</p>
+        )}
+        {result.kind === "error" && (
+          <section className="access-overview__state" aria-labelledby="access-overview-error">
+            <AlertTriangle size={22} aria-hidden="true" />
+            <h2 id="access-overview-error">Couldn’t load the overview</h2>
+            <p role="alert">{result.message}</p>
+            <button type="button" className="button button--secondary" onClick={refresh}>Try again</button>
           </section>
-          {overview && (
-            <div className="onboarding-workspace onboarding-overview-panels">
-              <section className="panel onboarding-panel">
-                <div className="onboarding-queue__heading">
-                  <h2>Recent requests</h2>
-                  <button type="button" className="button button--text" onClick={() => onNavigate("assisted-requests")}>View all</button>
-                </div>
-                {overview.recent_requests.length === 0 ? (
-                  <p className="empty-inline">No access requests have been submitted.</p>
-                ) : (
-                  <ul className="onboarding-request-list">
-                    {overview.recent_requests.map((requestItem) => (
-                      <li key={requestItem.id}>
-                        <button type="button" className="onboarding-request-row" onClick={() => onNavigate("assisted-requests")}>
-                          <span className="onboarding-request-row__top"><strong>{requestItem.organization_name}</strong><StatusBadge value={requestItem.status} /></span>
-                          <span>{requestItem.reference} · {requestItem.full_name} · {formatStatus(requestItem.requested_role)}</span>
-                          <time dateTime={requestItem.created_at}>{formatTimestamp(requestItem.created_at)}</time>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <section className="panel onboarding-panel">
-                <h2>Review workload</h2>
-                <p><strong>{overview.review_workload.unassigned.toLocaleString("en-KE")}</strong> actionable requests are unassigned.</p>
-                {overview.review_workload.reviewers.length === 0 ? (
-                  <p className="empty-inline">No active reviewer assignments.</p>
-                ) : (
-                  <ul className="onboarding-notifications">
-                    {overview.review_workload.reviewers.map((reviewer) => (
-                      <li key={reviewer.id}>
-                        <strong>{reviewer.name}</strong>
-                        <span>{reviewer.email}</span>
-                        <StatusBadge value={`${reviewer.open_requests} open requests`} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <section className="panel onboarding-panel onboarding-overview-activity">
-                <h2>Recent administrative activity</h2>
-                {overview.recent_activity.length === 0 ? (
-                  <p className="empty-inline">No request activity has been recorded.</p>
-                ) : (
-                  <ul className="onboarding-request-timeline">
-                    {overview.recent_activity.map((activity) => (
-                      <li key={activity.id}>
-                        <span className="onboarding-timeline-dot" aria-hidden="true" />
-                        <div>
-                          <strong>{formatStatus(activity.event_type)} · {activity.reference}</strong>
-                          <time dateTime={activity.created_at}>{formatTimestamp(activity.created_at)}</time>
-                          <small>Actor: {activity.actor_name}</small>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+        )}
+        {overview && (
+          <>
+            <section aria-labelledby="access-overview-work">
+              <div className="access-overview__section-heading">
+                <h2 id="access-overview-work">At a glance</h2>
+                <p>Counts across all public onboarding requests.</p>
+              </div>
+              <dl className="access-overview__metrics">
+                {[
+                  { label: "Actionable", value: overview.actionable, hint: "Open or awaiting follow-up", icon: ClipboardList, attention: true },
+                  { label: "Newly submitted", value: overview.status_counts.RECEIVED ?? 0, hint: "Received and not yet progressed", icon: Inbox },
+                  { label: "Unassigned", value: overview.review_workload.unassigned, hint: "Open requests without a reviewer", icon: Users },
+                  { label: "Total requests", value: overview.total, hint: "All requests, across every status", icon: Layers3 },
+                ].map(({ label, value, hint, icon: Icon, attention }) => (
+                  <div className={attention ? "access-overview__metric access-overview__metric--primary" : "access-overview__metric"} key={label}>
+                    <dt><span className="access-overview__icon"><Icon size={18} aria-hidden="true" /></span>{label}</dt>
+                    <dd><strong>{count(value)}</strong><span>{hint}</span></dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+
+            <div className="access-overview__columns">
+              <div className="access-overview__stack">
+                <section className="access-overview__card" aria-labelledby="access-overview-recent">
+                  <div className="access-overview__card-heading">
+                    <div><h2 id="access-overview-recent">Recent requests</h2><p>Latest submissions, newest first.</p></div>
+                    {overview.recent_requests.length > 0 && <span className="access-overview__pill">{count(overview.recent_requests.length)} recent</span>}
+                  </div>
+                  {overview.recent_requests.length === 0
+                    ? <p className="access-overview__empty">No access requests have been submitted.</p>
+                    : <ul className="access-overview__list">
+                      {overview.recent_requests.map((item) => (
+                        <li key={item.id}>
+                          <a className="access-overview__request" href={accessRequestHref("reference", item.reference)} aria-label={`Open ${item.organization_name}, request ${item.reference}`}>
+                            <div className="access-overview__request-main">
+                              <strong>{item.organization_name}</strong>
+                              <span>{item.reference} · {item.full_name}</span>
+                              <span>{formatStatus(item.request_type)} · {formatStatus(item.requested_role)}</span>
+                            </div>
+                            <div className="access-overview__request-meta">
+                              <StatusBadge value={item.status} />
+                              <time dateTime={item.created_at}>{formatTimestamp(item.created_at)}</time>
+                            </div>
+                            <ChevronRight size={17} aria-hidden="true" className="access-overview__chevron" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>}
+                </section>
+
+                <section className="access-overview__card" aria-labelledby="access-overview-activity">
+                  <div className="access-overview__card-heading">
+                    <div><h2 id="access-overview-activity">Recent activity</h2><p>Latest recorded changes to onboarding requests.</p></div>
+                    <span className="access-overview__icon"><Activity size={18} aria-hidden="true" /></span>
+                  </div>
+                  {overview.recent_activity.length === 0
+                    ? <p className="access-overview__empty">No request activity has been recorded.</p>
+                    : <ol className="access-overview__list access-overview__timeline">
+                      {overview.recent_activity.map((event) => (
+                        <li key={event.id}>
+                          <span className="access-overview__dot" aria-hidden="true" />
+                          <div>
+                            <strong>{formatStatus(event.event_type)}</strong>
+                            <span>
+                              <a href={accessRequestHref("reference", event.reference)}>{event.reference}</a> · {event.actor_name}
+                            </span>
+                          </div>
+                          <time dateTime={event.created_at}>{formatTimestamp(event.created_at)}</time>
+                        </li>
+                      ))}
+                    </ol>}
+                </section>
+
+              </div>
+              <div className="access-overview__stack">
+                <section className="access-overview__card" aria-labelledby="access-overview-reviewers">
+                  <div className="access-overview__card-heading">
+                    <div><h2 id="access-overview-reviewers">Reviewer workload</h2><p>Open assignments by active reviewer.</p></div>
+                    <span className="access-overview__icon"><Users size={18} aria-hidden="true" /></span>
+                  </div>
+                  <div className="access-overview__workload">
+                    <span>Unassigned open requests</span>
+                    <strong>{count(overview.review_workload.unassigned)}</strong>
+                  </div>
+                  {reviewers.length === 0
+                    ? <p className="access-overview__empty">No active reviewer assignments.</p>
+                    : <ul className="access-overview__list">
+                      {reviewers.map((reviewer) => (
+                        <li className="access-overview__reviewer" key={reviewer.id}>
+                          <div><strong>{reviewer.name}</strong><span>{reviewer.email}</span></div>
+                          <span className="access-overview__pill">{count(reviewer.open_requests)} open</span>
+                        </li>
+                      ))}
+                    </ul>}
+                </section>
+
+                <section className="access-overview__card" aria-labelledby="access-overview-status">
+                  <div className="access-overview__card-heading">
+                    <div><h2 id="access-overview-status">Requests by status</h2><p>Select a status to filter the request queue.</p></div>
+                    <span className="access-overview__icon"><Layers3 size={18} aria-hidden="true" /></span>
+                  </div>
+                  {accessRequestStatusGroups.map((group, index) => {
+                    const list = (
+                      <ul className="access-overview__list">
+                        {group.statuses.map(([status, label]) => (
+                          <li key={status}>
+                            <a href={accessRequestHref("status", status)}>
+                              <span>{label}</span><strong>{count(overview.status_counts[status] ?? 0)}</strong>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    );
+                    return index === 0 ? (
+                      <div className="access-overview__status-group" key={group.title}>
+                        <h3>{group.title}</h3>
+                        {list}
+                      </div>
+                    ) : (
+                      <details className="access-overview__status-group" key={group.title}>
+                        <summary>
+                          {group.title}
+                          <span>
+                            <strong>{count(group.statuses.reduce((sum, [status]) => sum + (overview.status_counts[status] ?? 0), 0))}</strong>
+                            <ChevronDown size={15} aria-hidden="true" />
+                          </span>
+                        </summary>
+                        {list}
+                      </details>
+                    );
+                  })}
+                  {extraCounts.length > 0 && (
+                    <div className="access-overview__status-group">
+                      <h3>Other statuses</h3>
+                      <ul className="access-overview__list">
+                        {extraCounts.map(([status, value]) => <li className="access-overview__other" key={status}><span>{formatStatus(status)}</span><strong>{count(value)}</strong></li>)}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+              </div>
             </div>
-          )}
-        </>
-      )}
-    </>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
