@@ -1,0 +1,339 @@
+/* Auth-only version of the Developer portal's mint glass and dotted canvas.
+   The Admin dashboard and API session gate do not use these styles. */
+.admin-developer-auth {
+  --admin-auth-ink: #173a2a;
+  --admin-auth-muted: #40594d;
+  --admin-auth-focus: #486f55;
+  --admin-auth-error: #9c3030;
+  --admin-auth-edge: rgb(63 126 82 / 30%);
+  --admin-auth-card: linear-gradient(140deg, rgb(255 255 255 / 65%), rgb(237 249 235 / 42%));
+  --admin-auth-field: rgb(255 255 255 / 42%);
+  --admin-auth-field-focus: rgb(250 255 249 / 66%);
+  --admin-auth-soft: linear-gradient(145deg, rgb(255 255 255 / 51%), rgb(233 248 236 / 37%));
+  --admin-auth-action: linear-gradient(135deg, rgb(125 220 144 / 70%), rgb(105 197 140 / 59%));
+  --admin-auth-action-hover: linear-gradient(135deg, rgb(125 220 144 / 85%), rgb(90 188 129 / 72%));
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  color: var(--admin-auth-ink);
+  background-color: #fbfdf8;
+  background-image:
+    radial-gradient(rgb(53 115 69 / 15%) .7px, transparent .7px),
+    radial-gradient(ellipse at 13% 12%, rgb(245 255 219 / 94%), transparent 44%),
+    radial-gradient(ellipse at 88% 82%, rgb(227 250 232 / 78%), transparent 54%),
+    linear-gradient(135deg, #fcfef9, #f7fbf5 52%, #f8fcf5);
+  background-size: 23px 23px, auto, auto, auto;
+  background-attachment: fixed;
+}
+
+.admin-developer-auth__topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 78px;
+  padding-inline: max(24px, calc((100% - 1180px) / 2));
+  background: var(--admin-auth-card);
+  border-bottom: 1px solid var(--admin-auth-edge);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 88%);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+  font-size: 13px;
+}
+
+.admin-developer-auth__topbar > span {
+  max-width: 150px;
+  color: var(--admin-auth-muted);
+  text-align: end;
+}
+
+.admin-developer-auth a:not(.admin-developer-auth__button),
+.admin-developer-auth__link { color: #17643a; }
+
+.admin-developer-auth__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.admin-developer-auth__brand > span {
+  color: var(--admin-auth-ink);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -.045em;
+}
+.admin-developer-auth__brand strong { color: #17643a; }
+
+.admin-developer-auth__layout {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 28px;
+  width: min(100% - 36px, 458px);
+  margin-inline: auto;
+  padding-block: clamp(24px, 5vh, 56px) 24px;
+}
+
+.admin-developer-auth__panel {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  padding: clamp(19px, 4vw, 32px);
+  background: var(--admin-auth-card);
+  border: 1px solid rgb(255 255 255 / 78%);
+  border-radius: 24px;
+  box-shadow: 0 20px 58px rgb(28 76 44 / 12%), inset 0 1px 0 rgb(255 255 255 / 82%);
+  -webkit-backdrop-filter: blur(21px) saturate(1.45);
+  backdrop-filter: blur(21px) saturate(1.45);
+}
+
+.admin-developer-auth__heading { text-align: center; }
+.admin-developer-auth__heading h1 {
+  margin: 8px 0;
+  color: var(--admin-auth-ink);
+  font-size: clamp(25px, 2.2vw, 34px);
+  letter-spacing: -.04em;
+  line-height: 1.13;
+}
+
+.admin-developer-auth__heading p {
+  margin: 0 auto;
+  max-width: 38ch;
+  color: var(--admin-auth-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.admin-developer-auth__eyebrow {
+  color: #17643a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .13em;
+}
+
+.admin-developer-auth__icon {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  margin: 0 auto 10px;
+  color: #17643a;
+  background: var(--admin-auth-soft);
+  border: 1px solid var(--admin-auth-edge);
+  border-radius: 14px;
+}
+
+.admin-developer-auth__form,
+.admin-developer-auth__connected,
+.admin-developer-auth__field {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+
+.admin-developer-auth__field { gap: 6px; }
+.admin-developer-auth__field label,
+.admin-developer-auth__code legend { font-size: .87rem; font-weight: 700; }
+.admin-developer-auth__field p {
+  margin: 0;
+  color: var(--admin-auth-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.admin-developer-auth__form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--admin-auth-edge);
+  border-radius: 11px;
+  background: var(--admin-auth-field);
+  color: var(--admin-auth-ink);
+  font: inherit;
+  font-size: 14px;
+  box-shadow: none;
+}
+.admin-developer-auth__form input::placeholder { color: #53695b; opacity: 1; }
+.admin-developer-auth__form input:focus {
+  border-color: var(--admin-auth-focus);
+  background: var(--admin-auth-field-focus);
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--admin-auth-focus);
+}
+.admin-developer-auth__form input[aria-invalid="true"] {
+  border-color: var(--admin-auth-error);
+  background: rgb(255 222 222 / 44%);
+}
+.admin-developer-auth__form input[aria-invalid="true"]:focus { box-shadow: inset 0 0 0 1px var(--admin-auth-error); }
+
+.admin-developer-auth__input-action { position: relative; }
+.admin-developer-auth__input-action input { padding-inline-end: 48px; }
+.admin-developer-auth__input-action button {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 5px;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #17643a;
+  cursor: pointer;
+}
+.admin-developer-auth__input-action button:hover { background: rgb(211 245 220 / 52%); }
+
+.admin-developer-auth__code { border: 0; margin: 0; padding: 0; min-width: 0; }
+.admin-developer-auth__code legend { margin-bottom: 8px; }
+.admin-developer-auth__digits {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(4px, 1.3vw, 8px);
+}
+.admin-developer-auth__digits input {
+  padding-inline: 0;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.admin-developer-auth__button,
+.admin-developer-auth__link {
+  display: flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 14px;
+  text-align: center;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-developer-auth__button {
+  background: var(--admin-auth-action);
+  border: 1px solid rgb(33 113 59 / 41%);
+  border-radius: 999px;
+  box-shadow: 0 5px 14px rgb(30 124 68 / 13%), inset 0 1px 0 rgb(255 255 255 / 60%);
+  color: var(--admin-auth-ink);
+  text-decoration: none;
+}
+.admin-developer-auth__button:hover:not(:disabled) { background: var(--admin-auth-action-hover); }
+.admin-developer-auth__button.is-secondary,
+.admin-developer-auth__button:disabled {
+  background: var(--admin-auth-soft);
+  border-color: var(--admin-auth-edge);
+  box-shadow: none;
+}
+.admin-developer-auth__button:disabled,
+.admin-developer-auth__link:disabled { cursor: default; color: var(--admin-auth-muted); }
+
+.admin-developer-auth__link {
+  min-height: 38px;
+  padding-inline: 5px;
+  border: 0;
+  background: transparent;
+}
+.admin-developer-auth__link:hover:not(:disabled) { text-decoration: underline; }
+
+.admin-developer-auth__notice {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--admin-auth-ink);
+  background: var(--admin-auth-soft);
+  border: 1px solid var(--admin-auth-edge);
+  border-radius: 11px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.admin-developer-auth__notice.is-error {
+  color: var(--admin-auth-error);
+  border-color: rgb(156 48 48 / 34%);
+  background: rgb(255 222 222 / 44%);
+}
+
+.admin-developer-auth__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+  color: var(--admin-auth-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.admin-developer-auth__footer nav { display: flex; gap: 12px; }
+.admin-developer-auth :is(a, button):focus-visible { outline: 2px solid #17643a; outline-offset: 2px; }
+
+.admin-developer-auth__spinner { animation: admin-developer-auth-spin .85s linear infinite; }
+@keyframes admin-developer-auth-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 620px) {
+  .admin-developer-auth__topbar { min-height: 70px; padding-inline: 18px; font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-developer-auth__spinner { animation: none; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .admin-developer-auth {
+    --admin-auth-card: #f8fcf5;
+    --admin-auth-soft: #edf7ed;
+    --admin-auth-field: #fff;
+    --admin-auth-field-focus: #f7fbf6;
+    --admin-auth-action: #b4e5bd;
+    --admin-auth-action-hover: #a0daae;
+  }
+  .admin-developer-auth :is(.admin-developer-auth__panel, .admin-developer-auth__topbar) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .admin-developer-auth__form input:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+.admin-developer-auth__panel:has(> .admin-developer-auth__success) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.admin-developer-auth__success {
+  width: min(398px, calc(100% - 36px));
+  max-height: calc(100dvh - 36px);
+  padding: 24px;
+  border: 1px solid rgb(255 255 255 / 78%);
+  border-radius: 24px;
+  background: var(--admin-auth-card);
+  color: var(--admin-auth-ink);
+  box-shadow: 0 20px 58px rgb(28 76 44 / 20%);
+  -webkit-backdrop-filter: blur(21px) saturate(1.45);
+  backdrop-filter: blur(21px) saturate(1.45);
+}
+.admin-developer-auth__success[open] { display: grid; gap: 20px; }
+.admin-developer-auth__success::backdrop { background: rgb(20 49 31 / 31%); backdrop-filter: blur(10px); }
+
+@media (prefers-reduced-transparency: reduce) {
+  .admin-developer-auth__success, .admin-developer-auth__success::backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

@@ -20,17 +20,18 @@ const [appSource, apiSource, onboardingSource, reviewsSource, auditSource, admin
   readFile(new URL("../src/EmailTemplatePreviewCenter.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/email-template-preview-center.css", import.meta.url), "utf8"),
 ]);
+const adminAuthSource = await readFile(new URL("../src/AdminSignInForm.tsx", import.meta.url), "utf8");
 const identityRoleSource = await readFile(new URL("../src/identityRole.ts", import.meta.url), "utf8");
 
 test("admin app requires the canonical Super Admin identity role", () => {
   assert.match(appSource, /parseControlCentreIdentity/);
   assert.match(identityRoleSource, /role !== "super-admin"/);
-  assert.match(appSource, /backend-enforced super-admin role and global permission/);
+  assert.match(adminAuthSource, /backend-enforced super-admin role and global permission/);
 });
 
 test("admin access surfaces the backend MFA requirement", () => {
   assert.match(appSource, /admin_mfa_required|multi-factor administrator session is required/);
-  assert.match(appSource, /Complete MFA or ask another Super Admin/);
+  assert.match(adminAuthSource, /Complete MFA or ask another Super Admin/);
 });
 
 test("admin branding uses its bundled PesaGuard mark and light theme", () => {
