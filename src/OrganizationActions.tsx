@@ -47,7 +47,7 @@ export default function OrganizationActions({ token, organizationId, status, dis
           <p>{action === "reactivate" ? "Reactivation requires an approved organization and a verified, active owner." : action === "terminate" ? "Termination revokes access and deactivates memberships. It cannot be reversed here. Records and audit evidence are retained." : "This restricts organization access and revokes affected user sessions. Membership records are retained."}</p>
           <label>Reason<textarea value={reason} maxLength={1000} rows={3} required disabled={busy} onChange={(event) => setReason(event.target.value)} /></label>
           <label>Type “{expected}” to confirm<input value={confirmation} autoComplete="off" disabled={busy} onChange={(event) => setConfirmation(event.target.value)} /></label>
-          <button className="button button--primary" type="submit" disabled={busy || confirmation !== expected || !reason.trim()}>{busy ? "Updating organization…" : `${formatStatus(action)} organization`}</button>
+          <button className={`button ${action === "reactivate" ? "button--primary" : "button--danger"}`} type="submit" disabled={busy || confirmation !== expected || !reason.trim()}>{busy ? "Updating organization…" : `${formatStatus(action)} organization`}</button>
         </form>}
   </section>;
 }
