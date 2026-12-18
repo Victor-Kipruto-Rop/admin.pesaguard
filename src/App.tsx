@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CircleHelp,
   Code2,
   Command,
   CreditCard,
@@ -132,7 +131,6 @@ function isHealthPage(page: string): page is HealthPage {
 type NavItem = {
   label: string;
   page?: AdminPage;
-  href?: string;
 };
 
 type NavSection = {
@@ -435,14 +433,6 @@ const navigation: NavSection[] = [
     items: [
       { label: "Platform Announcements" },
       { label: "Maintenance Notices" },
-    ],
-  },
-  {
-    title: "Documentation",
-    icon: FileSearch,
-    items: [
-      { label: "API Documentation", href: "https://docs.pesaguard.co.ke" },
-      { label: "Integration Guides" },
     ],
   },
   {
@@ -1800,7 +1790,7 @@ export default function App() {
   const currentSection = navigation.find(section => section.items.some(item => item.page === currentPage));
   const currentLabel = currentSection?.items.find(item => item.page === currentPage)?.label ?? "Workspace";
   const visibleNavigation = showUnavailable ? navigation : navigation
-    .map(section => ({ ...section, items: section.items.filter(item => item.page || item.href) }))
+    .map(section => ({ ...section, items: section.items.filter(item => item.page) }))
     .filter(section => section.items.length > 0);
   const listPage = ["organizations", "transactions", "reconciliation", "exceptions", "risk", "ingestion", "activity"].includes(page)
     ? page as ListPageKey
@@ -2010,19 +2000,6 @@ export default function App() {
                 </button>
                 <div className="nav-section-items" id={sectionId} hidden={!expanded}>
                   {section.items.map((item) => {
-                    if (item.href) {
-                      return (
-                        <a
-                          className="nav-item nav-item--external"
-                          href={item.href}
-                          key={item.label}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          <span className="nav-item__label">{item.label}</span>
-                        </a>
-                      );
-                    }
                     if (item.page) {
                       const itemPage = item.page;
                       const active = currentPage === itemPage;
@@ -2094,7 +2071,6 @@ export default function App() {
           </div>
           <div className="topbar__actions">
             <GlobalHealthIndicator result={services} onOpen={() => navigate("services")} />
-            <a className="icon-button topbar-help" aria-label="Open documentation" href="https://docs.pesaguard.co.ke" target="_blank" rel="noreferrer"><CircleHelp size={18} aria-hidden="true" /></a>
             <details className="profile-menu">
               <summary aria-label="Administrator profile menu">
                 <span className="avatar avatar--small">{session.identity.username.slice(0, 1).toUpperCase()}</span>

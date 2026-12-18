@@ -1,3 +1,4 @@
+import { inertEmailPreview } from "./adminNavigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -398,6 +399,7 @@ export function EmailTemplatePreviewCenter({
       : "",
   );
   const [preview, setPreview] = useState<RenderedPreview | null>(null);
+  const previewDocument = useMemo(() => preview ? inertEmailPreview(preview.html) : "", [preview]);
   const [previewState, setPreviewState] = useState<RequestState>("loading");
   const [previewError, setPreviewError] = useState("");
   const [query, setQuery] = useState("");
@@ -739,7 +741,7 @@ export function EmailTemplatePreviewCenter({
                           className="email-studio__frame"
                           title={`${preview.metadata.title} rendered email`}
                           sandbox="allow-same-origin"
-                          srcDoc={preview.html}
+                          srcDoc={previewDocument}
                           onLoad={resizeEmailFrame}
                         />
                       )}

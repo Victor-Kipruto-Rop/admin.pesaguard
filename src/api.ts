@@ -17,12 +17,12 @@ export class AdminApiError extends Error {
   }
 }
 
-/** Identity setup belongs to Core's account portal, not to an Admin signup flow. */
+/** Admin access remains blocked until Core verifies the operator's identity and MFA. */
 export class AdminAccountSetupRequired extends AdminApiError {
   constructor(readonly kind: "email" | "authenticator" | "account", status: number) {
-    super(kind === "email" ? "Verify your email in the PesaGuard account portal, then return here."
-      : kind === "authenticator" ? "Set up your authenticator in the PesaGuard account portal, then return here."
-      : "Complete account verification in the tenant app, then check your administrator session here.", status);
+    super(kind === "email" ? "Use the verification instructions issued for your Admin account, or ask a Super Admin for help."
+      : kind === "authenticator" ? "Use the original Admin setup instructions to enroll your authenticator. If they are unavailable, ask a Super Admin for help."
+      : "This account has not completed Admin setup. Ask a Super Admin for help, then return here to sign in.", status);
     this.name = "AdminAccountSetupRequired";
   }
 

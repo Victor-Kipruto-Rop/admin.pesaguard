@@ -1,3 +1,4 @@
+import { inertEmailPreview } from "./adminNavigation";
 import { useToastOutcome } from "./ToastNotifications";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -168,6 +169,7 @@ export function EmailStudio({ token, isDevelopmentPreview, refreshKey }: EmailSt
   const [listPage, setListPage] = useState(0);
   const [previewMode, setPreviewMode] = useState<PreviewMode>("desktop");
   const [preview, setPreview] = useState<EmailStudioPreview | null>(null);
+  const previewDocument = useMemo(() => preview ? inertEmailPreview(preview.html) : "", [preview]);
   const [previewState, setPreviewState] = useState<RequestState>("loading");
   const [previewError, setPreviewError] = useState("");
   const [sendPending, setSendPending] = useState(false);
@@ -436,7 +438,7 @@ export function EmailStudio({ token, isDevelopmentPreview, refreshKey }: EmailSt
                 {previewState === "error" && <div className="email-studio__state email-studio__state--error" role="alert">{previewError}</div>}
                 {previewState === "ready" && previewMode === "text" && preview && <pre className="email-studio__plain-text">{preview.text}</pre>}
                 {previewState === "ready" && previewMode !== "text" && preview && (
-                  <iframe className="email-studio__frame" title={`${selectedTemplate.title} email preview`} sandbox="" srcDoc={preview.html} />
+                  <iframe className="email-studio__frame" title={`${selectedTemplate.title} email preview`} sandbox="" srcDoc={previewDocument} />
                 )}
                 {previewState === "ready" && !preview && selectedTemplate.secure_existing_flow && (
                   <div className="email-studio__protected-preview">
