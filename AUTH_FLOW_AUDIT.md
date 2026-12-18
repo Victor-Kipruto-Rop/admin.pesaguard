@@ -1,24 +1,37 @@
-# Authentication page audit
+# Developer design reuse in Admin authentication
 
-Source: `app.pesaguard/src/app/routing/auth-routes.ts` and
-`app.pesaguard/src/features/auth/pages/AuthPages.tsx`.
+The visual reference is the Developer frontend's auth frame and glass styles
+(`src/pages/auth/AuthPages.tsx`, `src/styles/developer-auth-glass.css`).
+Admin reuses the same sticky brand/support bar, centered glass card, field and
+verification layouts, quiet focus styles, and password-completion dialog.
+The Developer API client, session storage, and account-creation flows are not
+part of the port.
 
-| Tenant app pages | Admin behavior | Reason |
-| --- | --- | --- |
-| Sign in, session expired, signed out, access denied | Admin sign-in card and session states | Uses the same identity API, cookie refresh, and server-side Super Admin check. |
-| Password recovery, reset, updated | Admin recovery and reset views | Calls the same `/api/auth` endpoints; API reset links currently open the tenant app. Direct admin reset links are also supported. |
-| MFA challenge | Admin email-code challenge with resend cooldown; enrolled TOTP on sign-in | The challenge stays bound to the API-issued ID and tenant. Cooldown uses the server timestamp. |
-| Email verification, MFA setup, recovery codes, security step-up | Tenant app handoff | These account lifecycle operations use the tenant app's canonical enrollment and step-up routes. Admin access remains denied until verification, onboarding and MFA are complete. |
-| Create account, invitation acceptance, account pending, organization onboarding and application status | Tenant app handoff | These create or activate a tenant identity. They do not provision `super-admin` or `manage:all_tenants`. |
-| Reauthenticate, account locked, not found, server error | Existing admin error and sign-in states | The admin keeps failures distinct from session expiry; it does not treat API failures as successful sign-in. |
+| Screen | Admin API behavior |
+| --- | --- |
+| Sign in | Core `POST /api/v1/auth/login`: email, password, and enrolled authenticator code. |
+| Additional email verification for sign-in | Core `POST /api/v1/auth/login/email-otp/verify`. Resend uses `/api/v1/auth/login/email-otp/resend`. Both retain the challenge ID and tenant from Core; the resend button uses the server deadline. |
+| Forgot password | Core `POST /api/auth/forgot-password`. Shows a neutral receipt that does not confirm whether an account exists. |
+| Reset password | Core `POST /api/auth/reset-password` with the reset token and new password. Missing tokens never submit. The completion dialog only appears after server confirmation; the token is removed from the URL. Core-generated reset links still use its configured account portal unless separately changed. |
+| Check session, access denied, service error | Core `POST /api/v1/auth/refresh` and `GET /api/v1/admin/session`. An Admin dashboard is not mounted until the session endpoint and the identity-role check pass. |
+| Email verification, authenticator enrollment, account setup | API-indicated account setup states show a matching screen and link to the canonical PesaGuard account portal. These are not alternative ways to gain admin privileges. |
+| Self-serve signup, Developer invitations, new workspaces, Developer recovery-code enrollment | Not exposed from Admin. These are identity or workspace lifecycle flows, not administrator provisioning. |
 
-The admin does not grant roles from frontend state. A completed API login is followed
-by `/api/v1/admin/session`, which enforces the platform role and global permission.
-Credentials and OTPs are never stored by the admin app. The refresh cookie is
-HTTP-only and the access token stays in memory.
+A successful Core login is not an Admin grant. The server still requires the
+Super Admin role, global permission, and verified privileged MFA. The Admin
+access token stays in memory and the refresh cookie remains HTTP-only.
+No role, password, or OTP is stored by the authentication UI.
 
-Local verification: `npm test`, `npm run build`, and `npm run test:local` passed
-after the admin auth changes. The local integration exercised password plus TOTP,
-session refresh, all 39 implemented admin pages, logout, and refresh revocation.
-Email delivery, password reset via a delivered message, and risk-triggered email
-challenge delivery were not verified because the local mail provider is disabled.
+## Verification
+
+Run `npm test` and `npm run build`. With a normal local Vite dev or preview
+server running, run `node tests/admin-auth.browser.mjs` using a locally installed
+Playwright and Chromium. The test does not contact the real API or an identity
+provider. Optional environment variables: `PESAGUARD_ADMIN_TEST_ORIGIN`
+(loopback only), `PLAYWRIGHT_MODULE` (installed module path), and `CHROMIUM_PATH`.
+It covers reset and OTP payloads, deliberate denial of a tenant owner after
+successful password/OTP, Super Admin authorization, and three screen widths.
+
+Live privileged sign-in and mail delivery require a separate, approved test on
+a provisioning-ready staging environment. A browser fixture is not a live
+administrator session or an email-delivery check.

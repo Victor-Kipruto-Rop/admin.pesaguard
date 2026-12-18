@@ -17,6 +17,21 @@ export class AdminApiError extends Error {
   }
 }
 
+/** Identity setup belongs to Core's account portal, not to an Admin signup flow. */
+export class AdminAccountSetupRequired extends AdminApiError {
+  constructor(readonly kind: "email" | "authenticator" | "account", status: number) {
+    super(kind === "email" ? "Verify your email in the PesaGuard account portal, then return here."
+      : kind === "authenticator" ? "Set up your authenticator in the PesaGuard account portal, then return here."
+      : "Complete account verification in the tenant app, then check your administrator session here.", status);
+    this.name = "AdminAccountSetupRequired";
+  }
+
+  get title(): string {
+    return this.kind === "email" ? "Verify your email"
+      : this.kind === "authenticator" ? "Set up your authenticator" : "Complete your account setup";
+  }
+}
+
 export class AdminEmailChallenge extends AdminApiError {
   constructor(readonly challengeId: string, readonly tenantId: string, readonly maskedEmail: string, readonly resendAvailableAt: string) {
     super("Enter the six-digit code sent to your email.", 403);
@@ -128,17 +143,15 @@ export async function signInAdmin(email: string, password: string, mfaCode: stri
         typeof payload.masked_login_email === "string" ? payload.masked_login_email : "your email",
         payload.login_challenge_resend_available_at);
     }
-    throw new AdminApiError(payload.error === "email_verification_required"
-      ? "Verify your email in the PesaGuard account portal, then return here."
-      : payload.error === "mfa_enrollment_required"
-      ? "Set up your authenticator in the PesaGuard account portal, then return here."
-      : response.status === 401
+    if (payload.error === "email_verification_required") throw new AdminAccountSetupRequired("email", response.status);
+    if (payload.error === "mfa_enrollment_required") throw new AdminAccountSetupRequired("authenticator", response.status);
+    throw new AdminApiError(response.status === 401
       ? "Check your email, password and authenticator code."
       : response.status === 429 ? "Too many sign-in attempts. Wait before trying again."
       : "Sign-in could not be completed. Check your account access and try again.", response.status);
   }
   if (response.status === 202 || !payload.access_token || !payload.session_id) {
-    throw new AdminApiError("Complete account verification in the tenant app, then check your administrator session here.", 403);
+    throw new AdminAccountSetupRequired("account", 403);
   }
   if (typeof payload.access_token !== "string" || typeof payload.session_id !== "string"
     || payload.email_verified !== true || payload.onboarding_completed !== true) {

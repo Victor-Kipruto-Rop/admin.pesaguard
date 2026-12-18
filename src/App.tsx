@@ -1,6 +1,5 @@
 import {
   Activity,
-  ArrowUp,
   Bell,
   BriefcaseBusiness,
   Building2,
@@ -62,7 +61,6 @@ import {
   adminRequest,
   emailTemplatePreviewPath,
   endAdminSession,
-  googleSignInUrl,
   restoreAdminSession,
 } from "./api";
 import { formatMoney, formatStatus, formatTimestamp } from "./format";
@@ -73,7 +71,7 @@ const MpesaManagement = lazy(() => import("./MpesaManagement"));
 import { RolesPage, UserManagement } from "./UserManagement";
 import OrganizationActions from "./OrganizationActions";
 import { assertOrganizationDirectory, parseOrganizationDetail } from "./organizationContract";
-import AdminSignInForm from "./AdminSignInForm";
+import { AdminSignInScreen, isAdminRecoveryLocation } from "./AdminSignInForm";
 import { parseControlCentreIdentity } from "./identityRole";
 import {
   AccessRequestsOverviewPage,
@@ -839,73 +837,6 @@ function useAdminSession() {
   }, [isDevelopmentPreview, session]);
 
   return { session, state, errorMessage, restore, signOut, isDevelopmentPreview };
-}
-
-function SignInScreen({
-  state,
-  errorMessage,
-  onRetry,
-}: {
-  state: "checking" | "signed-out" | "forbidden" | "error";
-  errorMessage: string;
-  onRetry: () => void;
-}) {
-  if (state === "checking") {
-    return (
-      <main className="auth-page">
-        <LoadingState label="Checking your PesaGuard administrator session…" />
-      </main>
-    );
-  }
-
-  const denied = state === "forbidden";
-  return (
-    <main className="auth-page">
-      <section className="auth-card">
-        <div className="brand-lockup brand-lockup--large">
-          <span className="brand-mark" aria-hidden="true"><img src="/pesaguard-brand-mark.svg" alt="" /></span>
-          <span className="brand-word"><span className="brand-word__pesa">Pesa</span><span className="brand-word__guard">Guard</span></span>
-        </div>
-        <p className="eyebrow">Platform Control Centre</p>
-        <h1>{denied ? "Administrator access required" : "Sign in to continue"}</h1>
-        <p className="auth-card__description">
-          {denied
-            ? errorMessage.includes("multi-factor")
-              ? "This Super Admin session has not completed multi-factor verification. Complete MFA or ask another Super Admin to help enable it."
-              : "This identity is valid, but it does not have the backend-enforced super-admin role and global permission."
-            : "Continue with your existing PesaGuard identity. The Control Centre only accepts an explicitly provisioned Super Admin."}
-        </p>
-        {errorMessage && <p className="inline-error" role="alert">{errorMessage}</p>}
-        {(errorMessage.includes("Verify your email") || errorMessage.includes("authenticator")) && (
-          <a className="button button--text" href={import.meta.env.DEV ? "http://127.0.0.1:3200/sign-in" : "https://app.pesaguard.co.ke/sign-in"}>
-            Complete account verification in PesaGuard
-          </a>
-        )}
-        {denied ? (
-          <button type="button" className="button button--primary button--wide" onClick={onRetry}>
-            <RefreshCw size={16} aria-hidden="true" /> Check administrator access
-          </button>
-        ) : (
-          <>
-            <AdminSignInForm onSignedIn={onRetry} />
-            <div className="auth-divider">Or use your connected identity</div>
-            <a className="button button--primary button--wide" href={googleSignInUrl()} target="_blank" rel="noreferrer">
-              Continue with PesaGuard sign-in
-              <ArrowUp size={15} aria-hidden="true" />
-            </a>
-            <p className="auth-card__hint">
-              Sign-in uses the existing PesaGuard identity provider. After authentication returns to the tenant app,
-              come back to this tab and check access. New identities are not granted administrator privileges.
-            </p>
-            <button type="button" className="button button--text" onClick={onRetry}>
-              I already signed in · check session
-            </button>
-          </>
-        )}
-      </section>
-      <div className="auth-page__footer">Secure platform operations · PesaGuard</div>
-    </main>
-  );
 }
 
 function OverviewPage({
@@ -1859,8 +1790,9 @@ export default function App() {
     };
   }, [closeMobileSidebar, mobileSidebarOpen]);
 
-  if (auth.state !== "signed-in" || !auth.session || window.location.pathname === "/reset-password") {
-    return <SignInScreen state={window.location.pathname === "/reset-password" ? "signed-out" : auth.state === "signed-in" ? "checking" : auth.state} errorMessage={auth.errorMessage} onRetry={() => { if (window.location.pathname === "/reset-password") window.history.replaceState({}, "", "/"); void auth.restore(); }} />;
+  const isRecovery = isAdminRecoveryLocation();
+  if (auth.state !== "signed-in" || !auth.session || isRecovery) {
+    return <AdminSignInScreen state={isRecovery ? "signed-out" : auth.state === "signed-in" ? "checking" : auth.state} errorMessage={auth.errorMessage} onRetry={() => { if (isAdminRecoveryLocation()) window.history.replaceState({}, "", "/"); void auth.restore(); }} />;
   }
 
   const session = auth.session;
