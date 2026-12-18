@@ -42,21 +42,24 @@ async function check(name, url, options, validate) {
 }
 const readAdminShell = async (response) => response.ok
   && response.headers.get("content-type")?.includes("text/html") ? await response.text() : "";
-let adminShell = "";
-await check("Admin site", new URL("/", origin), {}, async (response) => {
-  const html = await readAdminShell(response);
-  if (!/<title>[^<]*PesaGuard/i.test(html)) return false;
+function shellEntry(html) {
+  if (!/<title>[^<]*PesaGuard/i.test(html) || !/<div\b[^>]*\bid=["']root["']/i.test(html)) return null;
   const entry = html.match(/<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']([^"']+)["']/i)?.[1];
-  if (!entry) return false;
-  const entryUrl = new URL(entry, origin);
-  if (entryUrl.origin !== origin || !entryUrl.pathname.startsWith("/assets/") || !entryUrl.pathname.endsWith(".js")) return false;
-  adminShell = html;
-  await check("Admin entry asset", entryUrl, {}, (asset) => asset.ok
+  if (!entry) return null;
+  const url = new URL(entry, origin);
+  return url.origin === origin && /^\/assets\/[^/]+\.js$/.test(url.pathname) ? url.href : null;
+}
+let adminEntry = null;
+await check("Admin site", new URL("/", origin), {}, async (response) => {
+  adminEntry = shellEntry(await readAdminShell(response));
+  if (!adminEntry) return false;
+  await check("Admin entry asset", adminEntry, {}, (asset) => asset.ok
     && /(?:java|ecma)script/i.test(asset.headers.get("content-type") ?? ""));
   return true;
 });
+// Edge-injected scripts may differ per request; the Vite entry and mount point must match.
 await check("Admin onboarding deep link", new URL("/onboarding?reference=PG-20000101-000000000000", origin), {},
-  async (response) => Boolean(adminShell) && await readAdminShell(response) === adminShell);
+  async (response) => adminEntry !== null && shellEntry(await readAdminShell(response)) === adminEntry);
 await check("Core readiness", new URL("/readyz", base), {}, (response) => response.ok);
 
 for (let index = 0; index < protectedReads.length; index += 4) {
@@ -69,6 +72,11 @@ for (let index = 0; index < protectedReads.length; index += 4) {
 for (const [path, method, requiredHeaders] of [
   ["/api/v1/admin/session", "GET", ["authorization"]],
   ["/api/v1/auth/login", "POST", ["content-type"]],
+  ["/api/v1/auth/refresh", "POST", ["content-type"]],
+  ["/api/v1/auth/login/email-otp/verify", "POST", ["content-type"]],
+  ["/api/v1/auth/login/email-otp/resend", "POST", ["content-type"]],
+  ["/api/auth/forgot-password", "POST", ["content-type"]],
+  ["/api/auth/reset-password", "POST", ["content-type"]],
   ["/api/v1/auth/onboarding/admin/applications/PG-20000101-000000000000/review", "POST", ["authorization", "content-type", "idempotency-key"]],
 ]) {
   await check(`OPTIONS ${method} ${path}`, new URL(path, base), {
