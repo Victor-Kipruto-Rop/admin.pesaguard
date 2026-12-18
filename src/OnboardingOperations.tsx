@@ -10,7 +10,7 @@ import {
   Search,
   UserPlus,
 } from "lucide-react";
-import { AdminApiError, adminMutation, adminRequest } from "./api";
+import { AdminApiError, adminDownload, adminMutation, adminRequest } from "./api";
 import { formatStatus, formatTimestamp } from "./format";
 import { useToast } from "./ToastNotifications";
 import type { AdminPage } from "./types";
@@ -636,6 +636,7 @@ function RequestDetailPanel({
   const [selectedReviewer, setSelectedReviewer] = useState("");
   const [internalNote, setInternalNote] = useState("");
   const [reopenReason, setReopenReason] = useState("");
+  const [certificateReason, setCertificateReason] = useState("");
 
   useEffect(() => {
     setNextStatus("");
@@ -705,7 +706,13 @@ function RequestDetailPanel({
     const payload = {
       ...(nextStatus ? { status: nextStatus } : {}),
       ...(customerUpdate.trim() ? { customer_visible_update: customerUpdate.trim() } : {}),
+      ...(nextStatus === "APPROVED" && item.possible_duplicate
+        ? { duplicate_review_reason: duplicateReviewReason.trim() } : {}),
     };
+    if (nextStatus === "APPROVED" && item.possible_duplicate && !duplicateReviewReason.trim()) {
+      setError("Record why this possible duplicate is safe to approve.");
+      return;
+    }
     const fingerprint = JSON.stringify(payload);
     if (!mutationKey.current || mutationKey.current.payload !== fingerprint) {
       mutationKey.current = { payload: fingerprint, key: crypto.randomUUID() };
@@ -728,6 +735,51 @@ function RequestDetailPanel({
       onChanged();
     } catch (failure) {
       notifyError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const certificate = isRecord(item.details.certificate) ? item.details.certificate : null;
+  const hasUnifiedCertificate = item.details.intake_version === "unified_v1" && certificate !== null;
+  const certificatePath = `/api/v1/auth/onboarding/admin/assisted-requests/${encodeURIComponent(item.id)}/certificate`;
+
+  const downloadCertificate = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const file = await adminDownload(certificatePath, token);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = typeof certificate?.file_name === "string" ? certificate.file_name : "registration-certificate";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (failure) {
+      setError(readFailure(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reviewCertificate = async (decision: "verified" | "rejected") => {
+    if (decision === "rejected" && !certificateReason.trim()) {
+      setError("Explain why the registration certificate was rejected.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await adminMutation(`${certificatePath}/review`, token, {
+        decision,
+        ...(decision === "rejected" ? { reason: certificateReason.trim() } : {}),
+      }, { idempotencyKey: crypto.randomUUID() });
+      setCertificateReason("");
+      onChanged();
+    } catch (failure) {
+      setError(readFailure(failure));
     } finally {
       setBusy(false);
     }
@@ -1020,7 +1072,7 @@ function RequestDetailPanel({
       <section className="onboarding-subsection">
         <h3>Submitted information</h3>
         <dl className="onboarding-information">
-          {Object.entries(item.details).map(([key, value]) => (
+          {Object.entries(item.details).filter(([key]) => key !== "certificate").map(([key, value]) => (
             <div key={key}>
               <dt>{formatStatus(key)}</dt>
               <dd>{Array.isArray(value) ? value.join(", ") : isRecord(value) ? JSON.stringify(value) : String(value ?? "—")}</dd>
@@ -1028,6 +1080,25 @@ function RequestDetailPanel({
           ))}
         </dl>
       </section>
+
+      {hasUnifiedCertificate && (
+        <section className="onboarding-subsection" aria-label="Registration certificate review">
+          <h3>Registration certificate</h3>
+          <p>{typeof certificate.file_name === "string" ? certificate.file_name : "Uploaded certificate"}</p>
+          <p>Review status: <StatusBadge value={typeof certificate.review_status === "string" ? certificate.review_status : "pending_review"} /></p>
+          <button type="button" className="button button--secondary" disabled={busy} onClick={() => void downloadCertificate()}>
+            Download certificate
+          </button>
+          {!(["APPROVED", "FULFILLED", "REJECTED", "CLOSED", "CANCELLED"].includes(item.status)) && (
+            <div className="onboarding-action-form">
+              <button type="button" className="button button--primary" disabled={busy} onClick={() => void reviewCertificate("verified")}>Verify certificate</button>
+              <label><span>Reason if rejecting the certificate</span><textarea value={certificateReason} onChange={(event) => setCertificateReason(event.target.value)} maxLength={1000} rows={2} /></label>
+              <button type="button" className="button button--secondary" disabled={busy || !certificateReason.trim()} onClick={() => void reviewCertificate("rejected")}>Reject certificate</button>
+            </div>
+          )}
+          <p className="onboarding-help">Download and inspect the certificate before recording a review. Verification is required before approving this request.</p>
+        </section>
+      )}
 
       <section className="onboarding-subsection">
         <h3>Organization and account</h3>
@@ -1144,6 +1215,9 @@ function RequestDetailPanel({
             <p id="request-update-help" className="onboarding-help">
               Approval, rejection, hold, and cancellation decisions require an explanation. Email queueing does not confirm delivery.
             </p>
+            {nextStatus === "APPROVED" && item.possible_duplicate && (
+              <label><span>Duplicate review rationale (required)</span><textarea value={duplicateReviewReason} onChange={(event) => setDuplicateReviewReason(event.target.value)} maxLength={1000} rows={2} /></label>
+            )}
             <button type="submit" className="button button--primary" disabled={busy || !canUpdate}>
               <CheckCircle2 size={15} aria-hidden="true" /> Save request update
             </button>
