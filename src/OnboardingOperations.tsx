@@ -176,6 +176,10 @@ type Application = {
 };
 
 type ApplicationDetail = {
+  reference: string;
+  tenantId: string;
+  organizationId: string;
+  status: string;
   revision: {
     number: number;
     status: string;
@@ -203,6 +207,20 @@ type ActivationEmailStatus = {
   failure_code: string | null;
   reason: string | null;
   retryable: boolean;
+};
+
+type ProvisioningDetail = {
+  applicationReference: string | null;
+  status: string;
+  job: {
+    status: string;
+    attemptCount: number;
+    cycle: number;
+    failureCode: string | null;
+    completedAt: string | null;
+  } | null;
+  steps: { key: string; status: string; attempt: number; order: number; failureCode: string | null }[];
+  email: ActivationEmailStatus;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -236,10 +254,54 @@ function parseActivationEmailStatus(value: unknown): ActivationEmailStatus {
   };
 }
 
+function parseProvisioningDetail(value: unknown, reference: string): ProvisioningDetail {
+  if (!isRecord(value) || typeof value.provisioning_status !== "string" || !Array.isArray(value.steps)) {
+    throw new Error("The provisioning API returned an invalid response.");
+  }
+  if (value.application_reference !== reference) {
+    throw new Error("The API could not confirm provisioning for this application. No recovery action is available.");
+  }
+  const job = value.job;
+  let parsedJob: ProvisioningDetail["job"] = null;
+  if (job !== null) {
+    if (!isRecord(job) || typeof job.status !== "string"
+      || typeof job.attempt_count !== "number" || typeof job.cycle_number !== "number"
+      || !(job.last_error_code === null || typeof job.last_error_code === "string")
+      || !(job.completed_at === null || typeof job.completed_at === "string")) {
+      throw new Error("The provisioning API returned an invalid job.");
+    }
+    parsedJob = {
+      status: job.status, attemptCount: job.attempt_count, cycle: job.cycle_number,
+      failureCode: job.last_error_code, completedAt: job.completed_at,
+    };
+  }
+  const steps = value.steps.map((step: unknown) => {
+    if (!isRecord(step) || typeof step.step_key !== "string" || typeof step.status !== "string"
+      || typeof step.attempt_number !== "number" || typeof step.step_order !== "number"
+      || !(step.error_code === null || typeof step.error_code === "string")) {
+      throw new Error("The provisioning API returned an invalid step.");
+    }
+    return { key: step.step_key, status: step.status, attempt: step.attempt_number, order: step.step_order, failureCode: step.error_code };
+  });
+  return {
+    applicationReference: reference,
+    status: value.provisioning_status,
+    job: parsedJob,
+    steps,
+    email: parseActivationEmailStatus(value),
+  };
+}
+
 function parseApplicationDetail(value: unknown): ApplicationDetail {
   if (!isRecord(value) || !isRecord(value.application)) {
     throw new Error("The application detail API returned an invalid response.");
   }
+  const { application_reference, tenant_id, organization_id, status } = value.application;
+  if (typeof application_reference !== "string" || typeof tenant_id !== "string"
+    || typeof organization_id !== "string" || typeof status !== "string") {
+    throw new Error("The application details are missing their review scope.");
+  }
+  const scope = { reference: application_reference, tenantId: tenant_id, organizationId: organization_id, status };
   const revision = value.application.revision;
   const rawWithdrawal = value.application.withdrawal;
   const withdrawal = rawWithdrawal === null
@@ -269,7 +331,7 @@ function parseApplicationDetail(value: unknown): ApplicationDetail {
     throw new Error("The application history API returned invalid withdrawal details.");
   }
   const history = rawHistory as ApplicationDetail["history"];
-  if (revision === null) return { revision: null, withdrawal, history };
+  if (revision === null) return { ...scope, revision: null, withdrawal, history };
   if (
     !isRecord(revision)
     || typeof revision.number !== "number"
@@ -282,6 +344,7 @@ function parseApplicationDetail(value: unknown): ApplicationDetail {
     throw new Error("The application detail API returned an invalid revision.");
   }
   return {
+    ...scope,
     revision: {
       number: revision.number,
       status: revision.status,
@@ -1973,7 +2036,10 @@ export function OnboardingApplicationsPage({
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<AsyncState<{ items: Application[]; total: number }>>({ kind: "loading" });
   const [detail, setDetail] = useState<AsyncState<ApplicationDetail> | null>(null);
-  const [activationEmail, setActivationEmail] = useState<AsyncState<ActivationEmailStatus> | null>(null);
+  const [provisioningResult, setProvisioningResult] = useState<AsyncState<ProvisioningDetail> | null>(null);
+  const [linkedReference, setLinkedReference] = useState(() => title === "Organization applications"
+    ? new URLSearchParams(window.location.search).get("reference")?.trim() ?? ""
+    : "");
   const [selectedReference, setSelectedReference] = useState("");
   const [decision, setDecision] = useState("");
   const [reason, setReason] = useState("");
@@ -1987,14 +2053,23 @@ export function OnboardingApplicationsPage({
   const items = result.kind === "ready" ? result.data.items : [];
   const total = result.kind === "ready" ? result.data.total : 0;
   const selected = items.find((item) => item.application_reference === selectedReference) ?? null;
+  const detailReady = selected && detail?.kind === "ready"
+    && detail.data.reference === selected.application_reference
+    && detail.data.tenantId === selected.tenant_id
+    && detail.data.organizationId === selected.organization_id
+    && detail.data.status === selected.status;
+  const provisioning = selected && provisioningResult?.kind === "ready"
+    && provisioningResult.data.applicationReference === selected.application_reference
+    ? provisioningResult.data : null;
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+    if (linkedReference) params.set("reference", linkedReference);
     if (status) params.set("status", status);
     if (method) params.set("method", method);
     if (statusGroup) params.set("status_group", statusGroup);
     return params.toString();
-  }, [method, offset, status, statusGroup]);
+  }, [linkedReference, method, offset, status, statusGroup]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2005,6 +2080,11 @@ export function OnboardingApplicationsPage({
       controller.signal,
     ).then(parseApplications)
       .then((data) => {
+        if (controller.signal.aborted) return;
+        if (linkedReference && (data.items.length > 1
+          || data.items.some((item) => item.application_reference !== linkedReference))) {
+          throw new Error("The API did not return the linked application. No other application was opened.");
+        }
         setResult({ kind: "ready", data });
         setSelectedReference((current) => (
           data.items.some((item) => item.application_reference === current)
@@ -2016,7 +2096,7 @@ export function OnboardingApplicationsPage({
         if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
       });
     return () => controller.abort();
-  }, [query, refreshKey, retry, token]);
+  }, [linkedReference, query, refreshKey, retry, token]);
 
   useEffect(() => {
     if (!selectedReference) {
@@ -2030,7 +2110,9 @@ export function OnboardingApplicationsPage({
       token,
       controller.signal,
     ).then(parseApplicationDetail)
-      .then((data) => setDetail({ kind: "ready", data }))
+      .then((data) => {
+        if (!controller.signal.aborted) setDetail({ kind: "ready", data });
+      })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setDetail({ kind: "error", message: readFailure(failure) });
       });
@@ -2039,24 +2121,27 @@ export function OnboardingApplicationsPage({
 
   useEffect(() => {
     if (!selected?.organization_id) {
-      setActivationEmail(null);
+      setProvisioningResult(null);
       return;
     }
+    const reference = selected.application_reference;
     const controller = new AbortController();
-    setActivationEmail({ kind: "loading" });
+    setProvisioningResult({ kind: "loading" });
     adminRequest<unknown>(
-      `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/provisioning`,
+      `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/provisioning?reference=${encodeURIComponent(reference)}`,
       token,
       controller.signal,
-    ).then(parseActivationEmailStatus)
-      .then((data) => setActivationEmail({ kind: "ready", data }))
+    ).then((value) => parseProvisioningDetail(value, reference))
+      .then((data) => {
+        if (!controller.signal.aborted) setProvisioningResult({ kind: "ready", data });
+      })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) {
-          setActivationEmail({ kind: "error", message: readFailure(failure) });
+          setProvisioningResult({ kind: "error", message: readFailure(failure) });
         }
       });
     return () => controller.abort();
-  }, [refreshKey, retry, selected?.organization_id, token]);
+  }, [refreshKey, retry, selected?.application_reference, selected?.organization_id, token]);
 
   useEffect(() => {
     setDecision("");
@@ -2079,13 +2164,13 @@ export function OnboardingApplicationsPage({
         ? ["approve", "reject", "request_information", "request_verification"]
         : []
     : [];
-  const canRetryProvisioning = selected?.status === "PROVISIONING_FAILED"
-    || selected?.provisioning_status === "PROVISIONING_FAILED";
+  const canRetryProvisioning = selected?.status === "APPROVED"
+    && provisioning?.status === "PROVISIONING_FAILED" && provisioning.job?.status === "failed";
 
   const submitDecision = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
-    if (!selected || !decision || !reason.trim()) {
+    if (!selected || !detailReady || detail?.kind !== "ready" || !decisions.includes(decision) || !reason.trim() || busy) {
       setError("Choose a review decision and provide its customer-visible reason.");
       return;
     }
@@ -2109,6 +2194,8 @@ export function OnboardingApplicationsPage({
           decision,
           reason: reason.trim(),
           information_requests: informationRequests,
+          expected_application_status: detail.data.status,
+          ...(detail.data.revision ? { expected_revision_number: detail.data.revision.number } : {}),
           ...(decision === "request_verification" ? { evidence_required: evidenceRequired } : {}),
         },
       );
@@ -2127,13 +2214,13 @@ export function OnboardingApplicationsPage({
   };
 
   const retryProvisioning = async () => {
-    if (!selected) return;
+    if (!selected || !canRetryProvisioning || busy) return;
     setError("");
     if (!window.confirm(`Retry workspace provisioning for ${selected.organization_name}?`)) return;
     setBusy(true);
     try {
       const response = await adminMutation<Record<string, unknown>>(
-        `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/provisioning/retry`,
+        `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/provisioning/retry?reference=${encodeURIComponent(selected.application_reference)}`,
         token,
         {},
       );
@@ -2150,13 +2237,13 @@ export function OnboardingApplicationsPage({
   };
 
   const retryActivationEmail = async () => {
-    if (!selected) return;
+    if (!selected || selected.status !== "ACTIVE" || !provisioning?.email.retryable || busy) return;
     setError("");
     if (!window.confirm(`Queue or retry the activation email for ${selected.organization_name}?`)) return;
     setBusy(true);
     try {
       const response = await adminMutation<Record<string, unknown>>(
-        `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/activation-email/retry`,
+        `/api/v1/auth/onboarding/admin/organizations/${encodeURIComponent(selected.organization_id)}/activation-email/retry?reference=${encodeURIComponent(selected.application_reference)}`,
         token,
         {},
       );
@@ -2173,7 +2260,7 @@ export function OnboardingApplicationsPage({
   };
 
   const reopenApplication = async () => {
-    if (!selected || selected.status !== "WITHDRAWN" || !reopenReason.trim()) return;
+    if (!selected || !detailReady || selected.status !== "WITHDRAWN" || !reopenReason.trim() || busy) return;
     if (!window.confirm(
       "Reopen this application for review? Its unused restart draft will be closed, and this action will be recorded with your reason.",
     )) return;
@@ -2208,12 +2295,23 @@ export function OnboardingApplicationsPage({
       </section>
       <WorkspaceTabs current="applications" onNavigate={onNavigate} />
       <section className="panel onboarding-panel">
+        {linkedReference && <p className="onboarding-help">
+          Reviewing linked application <strong>{linkedReference}</strong>.{" "}
+          <button type="button" className="button button--secondary" onClick={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("reference");
+            window.history.replaceState(window.history.state, "", url);
+            setLinkedReference("");
+            setSelectedReference("");
+            setOffset(0);
+          }}>Show all applications</button>
+        </p>}
         <form className="filter-bar" onSubmit={applyFilters}>
           <label className="filter-field">
             <span>Application status</span>
             <select value={status} onChange={(event) => setStatus(event.target.value)}>
               <option value="">{statusGroup ? "All approved statuses" : "All statuses"}</option>
-              {(statusGroup ? ["APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE"] : ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "ACTION_REQUIRED", "APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE", "REJECTED", "EXPIRED", "WITHDRAWN"]).map((value) => <option value={value} key={value}>{formatStatus(value)}</option>)}
+              {(statusGroup ? ["APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE"] : ["SUBMITTED", "UNDER_REVIEW", "ACTION_REQUIRED", "APPROVED", "PROVISIONING", "PROVISIONING_FAILED", "ACTIVE", "REJECTED", "EXPIRED", "WITHDRAWN"]).map((value) => <option value={value} key={value}>{formatStatus(value)}</option>)}
             </select>
           </label>
           <label className="filter-field">
@@ -2241,7 +2339,7 @@ export function OnboardingApplicationsPage({
               </div>
               <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
                 {result.kind === "loading" && <p className="empty-inline">Loading applications…</p>}
-                {result.kind === "ready" && items.length === 0 && <p className="empty-inline">No applications match these filters.</p>}
+                {result.kind === "ready" && items.length === 0 && <p className="empty-inline">{linkedReference ? "The linked application is not available for formal review." : "No submitted applications match these filters."}</p>}
                 {items.map((item) => (
                   <button
                     type="button"
@@ -2345,10 +2443,10 @@ export function OnboardingApplicationsPage({
                         <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry details</button>
                       </div>
                     )}
-                    {detail?.kind === "ready" && !detail.data.revision && (
+                    {detailReady && detail?.kind === "ready" && !detail.data.revision && (
                       <p className="empty-inline">No submitted application revision is available yet.</p>
                     )}
-                    {detail?.kind === "ready" && detail.data.revision && (
+                    {detailReady && detail?.kind === "ready" && detail.data.revision && (
                       <>
                         <p className="onboarding-help">
                           Revision {detail.data.revision.number} · {formatStatus(detail.data.revision.status)} · Submitted {formatTimestamp(detail.data.revision.submitted_at)}
@@ -2393,13 +2491,16 @@ export function OnboardingApplicationsPage({
                       Assisted applications enforce separation of duties: the reviewer cannot be the case preparer or assignee.
                     </p>
                   )}
-                  {decisions.length > 0 && (
+                  {decisions.length > 0 && !detailReady && <p className="onboarding-help" role="status">
+                    Review decisions unlock after the current submitted details are confirmed.
+                  </p>}
+                  {decisions.length > 0 && detailReady && (
                     <section className="onboarding-subsection">
                       <h3>Review decision</h3>
                       <form className="onboarding-action-form" onSubmit={(event) => void submitDecision(event)}>
                         <label>
                           <span>Decision</span>
-                          <select value={decision} onChange={(event) => setDecision(event.target.value)}>
+                          <select aria-label="Decision" value={decision} onChange={(event) => setDecision(event.target.value)}>
                             <option value="">Choose a decision</option>
                             {decisions.map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
                           </select>
@@ -2456,35 +2557,55 @@ export function OnboardingApplicationsPage({
                       </button>
                     </section>
                   )}
-                  <section className="onboarding-subsection" aria-labelledby="activation-email-title">
-                    <h3 id="activation-email-title">Activation email</h3>
-                    {activationEmail?.kind === "loading" && <p className="onboarding-help" role="status">Loading activation-email status…</p>}
-                    {activationEmail?.kind === "error" && (
+                  <section className="onboarding-subsection" aria-labelledby="provisioning-outcome-title">
+                    <h3 id="provisioning-outcome-title">Provisioning outcome</h3>
+                    {provisioningResult?.kind === "loading" && <p className="onboarding-help" role="status">Loading provisioning status…</p>}
+                    {provisioningResult?.kind === "error" && (
                       <div className="onboarding-list-error">
-                        <p className="inline-error" role="alert">{activationEmail.message}</p>
-                        <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry email status</button>
+                        <p className="inline-error" role="alert">{provisioningResult.message}</p>
+                        <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Retry provisioning status</button>
                       </div>
                     )}
-                    {activationEmail?.kind === "ready" && (
+                    {provisioning && !provisioning.job && <p className="empty-inline">No provisioning job is recorded for this application.</p>}
+                    {provisioning?.job && (
                       <>
                         <dl className="onboarding-contact-grid">
-                          <div><dt>Notification</dt><dd><StatusBadge value={activationEmail.data.status} /></dd></div>
-                          <div><dt>Outbox</dt><dd>{activationEmail.data.outbox_status ? <StatusBadge value={activationEmail.data.outbox_status} /> : "—"}</dd></div>
-                          <div><dt>Attempts</dt><dd>{activationEmail.data.max_attempts > 0 ? `${activationEmail.data.attempt_count} of ${activationEmail.data.max_attempts}` : "—"}</dd></div>
+                          <div><dt>Job</dt><dd><StatusBadge value={provisioning.job.status} /></dd></div>
+                          <div><dt>Cycle and attempts</dt><dd>{provisioning.job.cycle} · {provisioning.job.attemptCount}</dd></div>
+                          {provisioning.job.completedAt && <div><dt>Completed</dt><dd>{formatTimestamp(provisioning.job.completedAt)}</dd></div>}
+                          {provisioning.job.failureCode && <div><dt>Last error</dt><dd>{formatStatus(provisioning.job.failureCode)}</dd></div>}
                         </dl>
-                        {activationEmail.data.status === "accepted" && (
+                        {provisioning.steps.length > 0 && <ul aria-label="Provisioning steps">
+                          {provisioning.steps.map((step, index) => <li key={`${step.attempt}:${step.order}:${step.key}:${index}`}>
+                            Attempt {step.attempt} · {formatStatus(step.key)} · <StatusBadge value={step.status} />
+                            {step.failureCode ? ` · ${formatStatus(step.failureCode)}` : ""}
+                          </li>)}
+                        </ul>}
+                      </>
+                    )}
+                  </section>
+                  <section className="onboarding-subsection" aria-labelledby="activation-email-title">
+                    <h3 id="activation-email-title">Activation email</h3>
+                    {provisioning && (
+                      <>
+                        <dl className="onboarding-contact-grid">
+                          <div><dt>Notification</dt><dd><StatusBadge value={provisioning.email.status} /></dd></div>
+                          <div><dt>Outbox</dt><dd>{provisioning.email.outbox_status ? <StatusBadge value={provisioning.email.outbox_status} /> : "—"}</dd></div>
+                          <div><dt>Attempts</dt><dd>{provisioning.email.max_attempts > 0 ? `${provisioning.email.attempt_count} of ${provisioning.email.max_attempts}` : "—"}</dd></div>
+                        </dl>
+                        {provisioning.email.status === "accepted" && (
                           <p className="onboarding-help">The provider accepted the email; this does not confirm delivery to the recipient.</p>
                         )}
-                        {activationEmail.data.failure_code && (
-                          <p className="onboarding-warning onboarding-warning--plain">Delivery needs attention ({formatStatus(activationEmail.data.failure_code)}). Raw provider details are not shown.</p>
+                        {provisioning.email.failure_code && (
+                          <p className="onboarding-warning onboarding-warning--plain">Delivery needs attention ({formatStatus(provisioning.email.failure_code)}). Raw provider details are not shown.</p>
                         )}
-                        {activationEmail.data.reason === "owner_email_not_verified" && (
+                        {provisioning.email.reason === "owner_email_not_verified" && (
                           <p className="onboarding-warning onboarding-warning--plain">The owner must verify their email before workspace activation can complete. Retry provisioning after verification.</p>
                         )}
-                        {activationEmail.data.reason === "owner_email_missing" && (
+                        {provisioning.email.reason === "owner_email_missing" && (
                           <p className="onboarding-warning onboarding-warning--plain">The owner account has no email address. Resolve the account record before retrying provisioning.</p>
                         )}
-                        {activationEmail.data.retryable && (
+                        {provisioning.email.retryable && (
                           <button type="button" className="button button--secondary" disabled={busy} onClick={() => void retryActivationEmail()}>
                             <RefreshCw size={15} aria-hidden="true" /> Queue or retry activation email
                           </button>

@@ -25,3 +25,25 @@ export function parseManagedRoles(value: unknown): ManagedRole[] {
   }
   return value.items as unknown as ManagedRole[];
 }
+
+const accountActionTargets = {
+  suspend: "suspended",
+  disable: "disabled",
+  restore: "active",
+} as const;
+
+export type AccountAction = keyof typeof accountActionTargets;
+
+export function availableAccountActions(user: ManagedUser, currentUserId: string): AccountAction[] {
+  if (user.id === currentUserId || user.roles.includes("super-admin")) return [];
+  if (user.status === "active" || user.status === "locked") return ["suspend", "disable"];
+  if (["suspended", "disabled", "deactivated", "deletion_pending"].includes(user.status)) return ["restore"];
+  return [];
+}
+
+export function assertAccountTransitionReceipt(value: unknown, target: ManagedUser, action: AccountAction): void {
+  if (!record(value) || value.status !== "success" || !record(value.data)
+    || value.data.user_id !== target.id || value.data.status !== accountActionTargets[action]) {
+    throw new Error("The API did not confirm the expected account change. Refresh the account before retrying.");
+  }
+}

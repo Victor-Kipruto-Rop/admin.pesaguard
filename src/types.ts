@@ -35,6 +35,9 @@ export type AdminPage =
   | "risk"
   | "ingestion"
   | "services"
+  | "database-health"
+  | "api-health"
+  | "broker-connectivity"
   | "email-studio"
   | "email-template-previews"
   | "notification-outcomes";
@@ -169,6 +172,7 @@ export interface IngestionRow {
 
 export interface ServiceHealth {
   status: string;
+  release?: string;
   [key: string]: unknown;
 }
 

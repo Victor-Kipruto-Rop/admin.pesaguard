@@ -163,3 +163,63 @@ nonzero for missing routes or invalid credentialed CORS. Override
 Live checker result on 2026-12-07: session, overview, and services each returned
 404 without credentialed admin-origin CORS; the admin preflight returned 403.
 These are unresolved production release blockers, not passing integration checks.
+
+### Stage the Admin and Core release together
+
+For the staging reviewer rollout, include [Core PR #172](https://github.com/Victor-Kipruto-Rop/api.pesaguard/pull/172) with the Admin Core changes. It fixes password sign-in when `PESAGUARD_MFA_POLICY` is configured; keep the policy and MFA in place. Confirm the Core image digest and build revision separately. The health page reports a configured release label, which may not identify a commit.
+
+1. Verify that the Admin build targets the intended environment. Set the **build-time**
+   `VITE_PESAGUARD_API_BASE_URL` to its exact HTTPS API origin. The active client does
+   not read `VITE_ADMIN_API_BASE_URL`. Never mix a staging Admin build and production
+   API credentials. Deploy the built `dist/` with SPA routing for deep links.
+2. On the matching Core deployment, preserve the existing origins in
+   `PESAGUARD_CORS_ALLOWED_ORIGINS` and include the exact HTTPS Admin origin (no
+   trailing slash). Never use a wildcard. Reload the Core service using the
+   environment's approved release process, not by editing a live container.
+   Verify one App/Admin/API origin mapping against the actual staging routes.
+   Check the effective non-secret URLs and email provider on Core and the
+   communications worker; they can use different environment files. In Core,
+   `PESAGUARD_APP_URL` and `PESAGUARD_ADMIN_APP_URL` must match the deployed
+   origins and the CORS allowlist. The older staging example used different
+   hostnames for links and CORS. Do not add both variants just to pass a probe.
+3. Run this before using a real reviewer account (set both values to verified
+   addresses from the **same** environment):
+
+   ```sh
+   VITE_PESAGUARD_API_BASE_URL=https://api.pesaguard.co.ke \
+     PESAGUARD_ADMIN_ORIGIN=https://admin.pesaguard.co.ke npm run check:api
+   ```
+
+   A protected route should return 401/403 without credentials, with the exact
+   credentialed CORS headers; the sign-in and mutation preflights must also pass.
+   The check sends only GET and OPTIONS. It does not provision accounts or send mail.
+4. On staging, sign in as a separately provisioned Super Admin with verified email
+   and session MFA. Use a different account to fill a synthetic tenant application.
+   Verify that the draft is absent from formal review, then submit it and check the
+   exact reference appears. Verify that an applicant cannot approve and that the
+   authorized reviewer can review the submitted evidence and record the decision.
+   Keep sandbox providers and test data isolated; test accounts must not access the
+   separate production environment.
+   For a submission accepted before any reviewer was available, use the exact
+   application reference after adding the reviewer. Verify the existing submission
+   appears without resubmitting. An accepted application is not evidence that a
+   reviewer email was queued or delivered.
+5. Capture the synthetic reviewer email in an isolated staging mail sink, with
+   no delivery to real recipients. After signing in with the staging reviewer,
+   verify that its CTA opens the intended Admin origin and selects the exact
+   submitted application reference. A passing CORS probe does not validate email
+   links: Core builds the reviewer CTA when it queues the email.
+6. Separately verify the applicant's submission receipt in the isolated mail sink.
+   Run one normal submission and one delayed-consumer case: hold only the
+   synthetic applicant-confirmation job, record an Admin decision after final
+   submission, then let the job run. The Core worker can skip the receipt if
+   review has already advanced the submission state or activated the organization.
+   Require exactly one receipt for the accepted reference, with no stale
+   “Pending Review” claim after a decision; do not mark email verified if this
+   check fails.
+7. Before relying on delayed retries, confirm the effective RQ scheduler is
+   running for the same isolated Redis database and submission queue, and verify
+   a synthetic transient failure is retried. The checked-in worker entrypoint
+   does not enable `--with-scheduler`; see [RQ retry requirements](https://python-rq.org/docs/exceptions/#retrying-failed-jobs).
+   Before restarting any staging worker, verify the scoped old-job and event
+   cleanup completed and that test providers remain isolated.

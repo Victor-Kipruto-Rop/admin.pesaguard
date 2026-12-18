@@ -200,6 +200,9 @@ test("admin sidebar presents the requested hierarchy and disables unsupported de
     "notification-outcomes",
     "activity",
     "services",
+    "database-health",
+    "broker-connectivity",
+    "api-health",
     "ingestion",
   ]);
   assert.equal(new Set(destinations).size, destinations.length);
@@ -294,4 +297,14 @@ test("admin audit records unresolved release gates explicitly", () => {
   assert.match(auditSource, /admin\.pesaguard\.co\.ke` did not resolve/);
   assert.match(auditSource, /No admin deployment service\/custom-domain manifest/);
   assert.match(auditSource, /unauthenticated GET checks do not prove application readiness, worker health/);
+});
+
+test("focused admin health pages reuse protected Core readiness without inventing telemetry", () => {
+  assert.match(appSource, /"database-health": "\/services\/database"/);
+  assert.match(appSource, /"api-health": "\/services\/api"/);
+  assert.match(appSource, /"broker-connectivity": "\/services\/brokers"/);
+  assert.match(appSource, /adminRequest<unknown>\("\/api\/v1\/admin\/services", token\)/);
+  assert.match(appSource, /label: "Queue Monitoring" \}/);
+  assert.match(appSource, /label: "Worker Health" \}/);
+  assert.match(appSource, /status: isRecord\(check\) && typeof check\.status === "string" \? check\.status : "unknown"/);
 });

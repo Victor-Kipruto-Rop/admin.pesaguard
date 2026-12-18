@@ -1,29 +1,74 @@
-// Read-only deployment check. No credentials or administrative mutations are sent.
-const base = (process.env.VITE_PESAGUARD_API_BASE_URL || 'https://api.pesaguard.co.ke').replace(/\/+$/, '');
-const origin = process.env.PESAGUARD_ADMIN_ORIGIN || 'https://admin.pesaguard.co.ke';
+// Read-only release check: no credentials, sign-ins, or mutations.
+const protectedReads = [
+  "/api/v1/admin/session", "/api/v1/admin/overview", "/api/v1/admin/services",
+  "/api/v1/admin/activity", "/api/v1/admin/search?q=probe", "/api/v1/admin/organizations",
+  "/api/v1/admin/users", "/api/v1/admin/roles", "/api/v1/admin/transactions",
+  "/api/v1/admin/reconciliation", "/api/v1/admin/exceptions", "/api/v1/admin/risk",
+  "/api/v1/admin/ingestion", "/api/v1/admin/performance", "/api/v1/admin/mpesa/integrations",
+  "/api/v1/admin/contact/enquiries", "/api/v1/admin/contact/statistics",
+  "/api/v1/admin/email-studio/catalog", "/api/v1/admin/email-templates/catalog",
+  "/api/v1/auth/onboarding/admin/applications", "/api/v1/auth/onboarding/admin/document-reviews",
+  "/api/v1/auth/onboarding/admin/verification-requests",
+  "/api/v1/auth/onboarding/admin/invitations", "/api/v1/auth/onboarding/admin/assisted-requests",
+];
+
+function originSetting(key, fallback) {
+  const settings = process.env[key] ?? fallback;
+  const parsed = new URL(settings);
+  if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash ||
+    !(parsed.protocol === "https:" || (parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)))) {
+    throw new Error(key + " must be an HTTPS origin (or loopback HTTP for local checks).");
+  }
+  return parsed.origin;
+}
+
+const base = originSetting("VITE_PESAGUARD_API_BASE_URL", "https://api.pesaguard.co.ke");
+const origin = originSetting("PESAGUARD_ADMIN_ORIGIN", "https://admin.pesaguard.co.ke");
+function credentialedCors(response) {
+  return response.headers.get("access-control-allow-origin") === origin
+    && response.headers.get("access-control-allow-credentials") === "true";
+}
 let failed = false;
-for (const path of ['/api/v1/admin/session', '/api/v1/admin/overview', '/api/v1/admin/services']) {
+async function check(name, url, options, validate) {
   try {
-    const response = await fetch(`${base}${path}`, { headers: { Origin: origin }, redirect: 'error', signal: AbortSignal.timeout(20000) });
-    const authorizedBoundary = [401, 403].includes(response.status);
-    const cors = response.headers.get('access-control-allow-origin') === origin && response.headers.get('access-control-allow-credentials') === 'true';
-    const passed = authorizedBoundary && cors;
-    failed ||= !passed;
-    console.log(`${passed ? 'PASS' : 'FAIL'} ${path}: HTTP ${response.status}; credentialed admin-origin CORS ${cors ? 'present' : 'missing'}`);
+    const response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(12000) });
+    const ok = await validate(response);
+    failed ||= !ok;
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}: HTTP ${response.status}; API CORS ${credentialedCors(response) ? "allowed" : "not shown"}`);
   } catch {
     failed = true;
-    console.log(`FAIL ${path}: request failed or timed out`);
+    console.log(`FAIL ${name}: request failed or timed out`);
   }
 }
-try {
-  const response = await fetch(`${base}/api/v1/admin/session`, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization,content-type' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
-  const headers = (response.headers.get('access-control-allow-headers') || '').toLowerCase().split(',').map(value => value.trim());
-  const passed = response.ok && response.headers.get('access-control-allow-origin') === origin && response.headers.get('access-control-allow-credentials') === 'true' && ['authorization','content-type'].every(header => headers.includes(header));
-  failed ||= !passed;
-  console.log(`${passed ? 'PASS' : 'FAIL'} admin preflight: HTTP ${response.status}`);
-} catch {
-  failed = true;
-  console.log('FAIL admin preflight: request failed or timed out');
+await check("Admin site", new URL("/", origin), {}, async (response) =>
+  response.ok && Boolean(response.headers.get("content-type")?.includes("text/html"))
+    && /PesaGuard/i.test((await response.text()).slice(0, 4096)));
+await check("Core readiness", new URL("/readyz", base), {}, (response) => response.ok);
+
+for (let index = 0; index < protectedReads.length; index += 4) {
+  await Promise.all(protectedReads.slice(index, index + 4).map((path) =>
+    check(path, new URL(path, base), { headers: { Origin: origin } }, (response) =>
+      [401, 403].includes(response.status) && credentialedCors(response)
+        && Boolean(response.headers.get("content-type")?.includes("application/json")))));
 }
-console.log('This checks routing and CORS only. Real-account login and authenticated workflows require separate verification.');
+
+for (const [path, method, requiredHeaders] of [
+  ["/api/v1/admin/session", "GET", ["authorization"]],
+  ["/api/v1/auth/login", "POST", ["content-type"]],
+  ["/api/v1/auth/onboarding/admin/applications/PG-20000101-000000000000/review", "POST", ["authorization", "content-type", "idempotency-key"]],
+]) {
+  await check(`OPTIONS ${method} ${path}`, new URL(path, base), {
+    method: "OPTIONS",
+    headers: {
+      Origin: origin,
+      "Access-Control-Request-Method": method,
+      "Access-Control-Request-Headers": requiredHeaders.join(","),
+    },
+  }, (response) => {
+    const split = (name) => (response.headers.get(name) ?? "").toLowerCase().split(",").map((value) => value.trim());
+    return response.ok && credentialedCors(response) && split("access-control-allow-methods").includes(method.toLowerCase())
+      && requiredHeaders.every((header) => split("access-control-allow-headers").includes(header));
+  });
+}
+console.log("Routing, unauthenticated access gates and CORS only. Run authenticated staging workflows separately.");
 process.exitCode = failed ? 1 : 0;
