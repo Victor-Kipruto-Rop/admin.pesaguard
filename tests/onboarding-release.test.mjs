@@ -5,9 +5,9 @@ import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 
 const run = promisify(execFile);
-const shell = '<!doctype html><title>PesaGuard · Platform Control Centre</title><script type="module" crossorigin src="/assets/index-fixture.js"></script>';
+const shell = '<!doctype html><title>PesaGuard · Platform Control Centre</title><script type="module" crossorigin src="/assets/index-fixture.js"></script><div id="root"></div>';
 
-for (const mode of ["healthy", "bad-deep-link", "bad-asset", "bad-cors"]) {
+for (const mode of ["healthy", "bad-deep-link", "wrong-deep-link-build", "bad-asset", "bad-cors"]) {
   test(`Admin release check: ${mode}`, async () => {
     let origin;
     const server = createServer((req, res) => {
@@ -15,7 +15,9 @@ for (const mode of ["healthy", "bad-deep-link", "bad-asset", "bad-cors"]) {
         if (mode === "bad-deep-link" && req.url !== "/") {
           res.writeHead(404); res.end(); return;
         }
-        res.writeHead(200, { "content-type": "text/html" }); res.end(shell); return;
+        res.writeHead(200, { "content-type": "text/html" }); res.end(req.url === "/" ? shell + '<script>/* edge request A */</script>'
+          : (mode === "wrong-deep-link-build" ? shell.replace("index-fixture", "index-wrong") : shell)
+            + '<script>/* edge request B */</script>'); return;
       }
       if (req.url === "/assets/index-fixture.js") {
         const type = mode === "bad-asset" ? "text/html" : "application/javascript";
@@ -46,6 +48,7 @@ for (const mode of ["healthy", "bad-deep-link", "bad-asset", "bad-cors"]) {
         assert.match(stdout, /PASS Admin onboarding deep link/);
       } else {
         const failure = {
+          "wrong-deep-link-build": /FAIL Admin onboarding deep link/,
           "bad-deep-link": /FAIL Admin onboarding deep link/,
           "bad-asset": /FAIL Admin entry asset/,
           "bad-cors": /FAIL OPTIONS POST \/api\/v1\/auth\/login/,
