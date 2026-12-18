@@ -65,6 +65,20 @@ function PasswordUpdated({ onContinue }: { onContinue: () => void }) {
   </dialog>;
 }
 
+function PasswordVisibilityButton({ inputId, label, visible, disabled, onToggle }: {
+  inputId: string;
+  label: string;
+  visible: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const Icon = visible ? EyeOff : Eye;
+  return <button type="button" disabled={disabled} onClick={onToggle}
+    aria-controls={inputId} aria-label={`${visible ? "Hide" : "Show"} ${label}`}>
+    <Icon size={17} aria-hidden="true" />
+  </button>;
+}
+
 export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
   onSignedIn: () => void;
   sessionError?: string;
@@ -78,6 +92,7 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
   const [challenge, setChallenge] = useState<AdminEmailChallenge | null>(null);
   const [setup, setSetup] = useState<AdminAccountSetupRequired | null>(null);
   const [codeVersion, setCodeVersion] = useState(0);
@@ -102,6 +117,7 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
     setConfirmation("");
     setCode("");
     setShowPassword(false);
+    setShowConfirmation(false);
     setSetup(null);
     if (next !== "email-challenge") setChallenge(null);
   }
@@ -114,6 +130,8 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
       setError("Enter the six-digit code sent to your email.");
       return;
     }
+    setShowPassword(false);
+    setShowConfirmation(false);
     pending.current = true;
     setBusy(true);
     setError("");
@@ -128,7 +146,6 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
         window.history.replaceState({}, "", "/");
         setPassword("");
         setConfirmation("");
-        setShowPassword(false);
         setView("password-updated");
       } else if (view === "email-challenge" && challenge) {
         await verifyAdminEmailChallenge(challenge, code);
@@ -146,14 +163,12 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
         setChallenge(failure);
         setView("email-challenge");
         setPassword("");
-        setShowPassword(false);
         setCode("");
         setNow(Date.now());
       } else if (failure instanceof AdminAccountSetupRequired) {
         setSetup(failure);
         setPassword("");
         setCode("");
-        setShowPassword(false);
         setView("account-setup");
       } else {
         setError(failure instanceof AdminApiError ? failure.message : "The request could not be completed. Try again.");
@@ -235,17 +250,19 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
           <input id="admin-auth-password" type={showPassword ? "text" : "password"} autoComplete={reset ? "new-password" : "current-password"}
             placeholder={reset ? "At least 12 characters" : "Enter your password"} minLength={reset ? 12 : 1} required
             value={password} onChange={(event) => { setPassword(event.target.value); setError(""); }} disabled={busy} />
-          <button type="button" disabled={busy} onClick={() => setShowPassword((value) => !value)}
-            aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>
-            {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
-          </button>
+          <PasswordVisibilityButton inputId="admin-auth-password" label={reset ? "new password" : "password"}
+            visible={showPassword} disabled={busy} onToggle={() => setShowPassword((value) => !value)} />
         </div>
       </div>}
       {reset && <div className="admin-developer-auth__field">
         <label htmlFor="admin-auth-confirm-password">Confirm new password</label>
-        <input id="admin-auth-confirm-password" type={showPassword ? "text" : "password"} autoComplete="new-password"
-          placeholder="Re-enter your password" minLength={12} required value={confirmation}
-          onChange={(event) => { setConfirmation(event.target.value); setError(""); }} disabled={busy} />
+        <div className="admin-developer-auth__input-action">
+          <input id="admin-auth-confirm-password" type={showConfirmation ? "text" : "password"} autoComplete="new-password"
+            placeholder="Re-enter your password" minLength={12} required value={confirmation}
+            onChange={(event) => { setConfirmation(event.target.value); setError(""); }} disabled={busy} />
+          <PasswordVisibilityButton inputId="admin-auth-confirm-password" label="password confirmation"
+            visible={showConfirmation} disabled={busy} onToggle={() => setShowConfirmation((value) => !value)} />
+        </div>
       </div>}
       {signIn && <div className="admin-developer-auth__field">
         <label htmlFor="admin-auth-totp">Authenticator code</label>
