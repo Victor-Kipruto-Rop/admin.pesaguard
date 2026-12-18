@@ -1,3 +1,4 @@
+import { useToastOutcome } from "./ToastNotifications";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChevronLeft,
@@ -413,6 +414,7 @@ export function PublicContactInbox({
   const [actionBusy, setActionBusy] = useState("");
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
+  useToastOutcome({ error: actionError, success: notice });
   const [revision, setRevision] = useState(0);
   const replyIdempotency = useRef<{ message: string; key: string } | null>(null);
   const requirementIdempotency = useRef<{ payload: string; key: string } | null>(null);
@@ -894,8 +896,6 @@ export function PublicContactInbox({
               <button type="button" className="button button--secondary" onClick={() => setRevision((value) => value + 1)}>Try again</button>
             </div>
           )}
-          {actionError && <p className="contact-inbox__error" role="alert">{actionError}</p>}
-          {notice && <p className="contact-inbox__notice" role="status">{notice}</p>}
 
           {enquiry && activeDetail && (
             <>
