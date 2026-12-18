@@ -1,3 +1,4 @@
+import { meetingLinkForAdmin } from "./adminNavigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
@@ -1369,16 +1370,17 @@ function RequestDetailPanel({
 
               {sessions.length > 0 && (
                 <ul className="onboarding-notifications" aria-label="Scheduled sessions">
-                  {sessions.map((session) => (
+                  {sessions.map((session) => {
+                    const meetingUrl = meetingLinkForAdmin(session.location_or_link);
+                    return (
                     <li key={session.id}>
                       <strong>{formatStatus(session.session_type)}</strong>
                       <StatusBadge value={session.status} />
                       <span>{formatTimestamp(session.starts_at)}–{formatTimestamp(session.ends_at)} · {session.time_zone}</span>
-                      {typeof session.location_or_link === "string" && session.location_or_link && (
-                        <a href={session.location_or_link} target="_blank" rel="noreferrer">Open meeting link</a>
-                      )}
+                      {meetingUrl && <a href={meetingUrl} target="_blank" rel="noreferrer">Open meeting link</a>}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </>

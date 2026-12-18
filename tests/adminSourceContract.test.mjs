@@ -158,7 +158,6 @@ test("admin sidebar presents the requested hierarchy and disables unsupported de
     "Maintenance",
     "Support Center",
     "Announcements",
-    "Documentation",
     "Super Admin Profile",
   ]);
 
@@ -210,8 +209,7 @@ test("admin sidebar presents the requested hierarchy and disables unsupported de
   assert.match(appSource, /"contact-inbox": "\/contact-inbox"/);
   assert.match(appSource, /page === "contact-inbox"/);
   assert.match(appSource, /Public Contact Inbox/);
-  assert.match(navigation, /label: "API Documentation", href: "https:\/\/docs\.pesaguard\.co\.ke"/);
-  assert.match(navigation, /label: "Integration Guides"/);
+  assert.doesNotMatch(navigation, /https?:|API Documentation|Integration Guides/);
   assert.match(appSource, /className="nav-section-toggle"/);
   assert.match(appSource, /aria-expanded={expanded}/);
   assert.match(appSource, /className="nav-item nav-item--unavailable"/);
@@ -308,4 +306,13 @@ test("focused admin health pages reuse protected Core readiness without inventin
   assert.match(appSource, /label: "Queue Monitoring" \}/);
   assert.match(appSource, /label: "Worker Health" \}/);
   assert.match(appSource, /status: isRecord\(check\) && typeof check\.status === "string" \? check\.status : "unknown"/);
+});
+
+test("Admin navigation and recovery do not link to other PesaGuard sites", () => {
+  assert.doesNotMatch(appSource + adminAuthSource + apiSource,
+    /https?:\/\/(?:app|www|staging-app|developers?|docs)\.pesaguard\.co\.ke/);
+  assert.doesNotMatch(adminAuthSource, /Continue to the PesaGuard account portal|tenantAccountUrl/);
+  assert.match(onboardingSource, /meetingLinkForAdmin\(session\.location_or_link\)/);
+  assert.match(emailStudioSource, /srcDoc=\{previewDocument\}/);
+  assert.match(emailTemplatePreviewSource, /srcDoc=\{previewDocument\}/);
 });

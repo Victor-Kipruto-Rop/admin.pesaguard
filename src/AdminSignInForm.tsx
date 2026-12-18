@@ -11,9 +11,6 @@ import { AdminEmailCode } from "./auth/AdminEmailCode";
 type View = "sign-in" | "email-challenge" | "forgot-password" | "reset-password" | "password-updated" | "account-setup";
 type ScreenState = "checking" | "signed-out" | "forbidden" | "error";
 
-const tenantAccountUrl = import.meta.env.DEV
-  ? "http://127.0.0.1:3200/sign-in" : "https://app.pesaguard.co.ke/sign-in";
-
 const path = () => window.location.pathname.replace(/\/+$/, "") || "/";
 export const isAdminRecoveryLocation = () => ["/forgot-password", "/reset-password"].includes(path());
 
@@ -210,7 +207,6 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
 
   if (view === "account-setup" && setup) return <>
     <AdminAuthHeading icon={<ShieldCheck size={23} />} title={setup.title}>{setup.message}</AdminAuthHeading>
-    <a className="admin-developer-auth__button" href={tenantAccountUrl}>Continue to the PesaGuard account portal</a>
     <button className="admin-developer-auth__link" type="button" onClick={() => changeView("sign-in")}>
       <ArrowLeft size={15} aria-hidden="true" /> Back to sign in
     </button>

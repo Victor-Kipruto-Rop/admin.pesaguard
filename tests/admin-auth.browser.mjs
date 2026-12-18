@@ -1,6 +1,13 @@
 // Browser contract test. No live API or identity provider traffic is allowed.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import ts from "typescript";
+
+const previewSource = await readFile(new URL("../src/adminNavigation.ts", import.meta.url), "utf8");
+const previewTestCode = ts.transpileModule(previewSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText;
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -63,6 +70,25 @@ try {
       if (path === "/api/auth/reset-password") return send(200, { status: "success" });
       return send(200, {});
     });
+
+    if (width === 320) {
+      const result = await page.evaluate((code) => {
+        const exports = {};
+        new Function("exports", code)(exports);
+        const text = exports.inertEmailPreview(
+          '<meta http-equiv="refresh" content="0;url=https://developers.pesaguard.co.ke/">' +
+          '<base target="_top"><a href="https://www.pesaguard.co.ke/" style="color:green">Review</a>' +
+          '<a href="https://app.pesaguard.co.ke/">Continue</a>',
+        );
+        const document = new DOMParser().parseFromString(text, "text/html");
+        return {
+          links: document.querySelectorAll("a[href], base, meta").length,
+          copy: document.body.textContent,
+          color: document.querySelector("a").style.color,
+        };
+      }, previewTestCode);
+      assert.deepEqual(result, { links: 0, copy: "ReviewContinue", color: "green" });
+    }
 
     const go = (path) => page.goto(new URL(path, base).href);
     const header = page.locator(".admin-developer-auth__topbar");
@@ -138,11 +164,14 @@ try {
     await go("/");
     await signIn();
     await page.getByRole("heading", { name: "Verify your email" }).waitFor();
-    assert.match(await page.getByRole("link", { name: "Continue to the PesaGuard account portal" }).getAttribute("href"), /\/sign-in$/);
+    await page.getByText(/Use the verification instructions issued for your Admin account/).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Continue to the PesaGuard account portal" }).count(), 0);
+    assert.equal(await page.locator('a[href^="https://"]').count(), 0);
     await page.getByRole("button", { name: "Back to sign in" }).click();
     loginResult = "enroll";
     await signIn();
     await page.getByRole("heading", { name: "Set up your authenticator" }).waitFor();
+    assert.equal(await page.locator('a[href^="https://"]').count(), 0);
 
     await go("/forgot-password");
     await page.getByLabel("Email address", { exact: true }).fill("admin@example.test");
@@ -201,6 +230,8 @@ try {
     adminRole = "super-admin";
     await signIn();
     await header.waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("link", { name: "Open documentation" }).count(), 0);
+    assert.equal(await page.locator('a[href^="https://"]').count(), 0);
     assert(traffic.filter((row) => row.path === "/api/v1/admin/session").length >= 2);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some((key) => /token|password|otp/i.test(key))), false);
 
