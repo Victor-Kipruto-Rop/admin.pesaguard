@@ -207,6 +207,40 @@ try {
     await go("/users");
     const manage = page.getByRole("button", { name: "Manage Managed Fixture" });
     await manage.waitFor();
+    const sidebar = page.locator("#admin-sidebar");
+    const activeGroup = sidebar.getByRole("button", { name: "User Management", exact: true });
+    if (width >= 1024) {
+      await page.waitForFunction(() => document.querySelector("#admin-sidebar")?.getBoundingClientRect().width === 248);
+      assert.equal(await sidebar.getByRole("group", { name: "Admin workspace" }).count(), 1);
+      assert.equal(await activeGroup.getAttribute("data-active"), "true");
+      assert.equal(await sidebar.getByRole("button", { name: "All Users", exact: true }).getAttribute("aria-current"), "page");
+      const marker = await activeGroup.evaluate((node) => getComputedStyle(node, "::before").width);
+      assert.equal(marker, "2px");
+      await sidebar.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      await page.waitForFunction(() => document.querySelector("#admin-sidebar")?.getBoundingClientRect().width === 72);
+      const expand = sidebar.getByRole("button", { name: "Expand sidebar", exact: true });
+      assert.equal(await expand.getAttribute("aria-expanded"), "false");
+      await page.setViewportSize({ width: 390, height: 840 });
+      const mobileOpen = page.getByRole("button", { name: "Open navigation", exact: true });
+      await mobileOpen.click();
+      await sidebar.getByRole("button", { name: "All Users", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await sidebar.waitFor({ state: "hidden" });
+      await page.setViewportSize({ width, height: 940 });
+      await expand.click();
+      await page.waitForFunction(() => document.querySelector("#admin-sidebar")?.getBoundingClientRect().width === 248);
+      if (process.env.ADMIN_SIDEBAR_SCREENSHOT) await page.screenshot({ path: process.env.ADMIN_SIDEBAR_SCREENSHOT, animations: "disabled" });
+    } else {
+      const menu = page.getByRole("button", { name: "Open navigation", exact: true });
+      await menu.click();
+      assert.equal(await sidebar.getAttribute("role"), "dialog");
+      await activeGroup.waitFor();
+      assert.equal(await activeGroup.getAttribute("data-active"), "true");
+      await sidebar.getByRole("button", { name: "All Users", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await sidebar.waitFor({ state: "hidden" });
+      assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    }
     assert.deepEqual(await buttonStyle(page.getByRole("button", { name: "Search", exact: true })), developerPrimary);
     const refresh = await buttonStyle(page.getByRole("button", { name: "Refresh", exact: true }));
     assert.equal(refresh.radius, "999px");
