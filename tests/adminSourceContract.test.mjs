@@ -128,6 +128,7 @@ test("admin sidebar presents the requested hierarchy and disables unsupported de
 
   const sections = [...navigation.matchAll(/title: "([^"]+)",\s*icon:/g)].map(([, title]) => title);
   assert.deepEqual(sections, [
+    "Developer platform",
     "Dashboard",
     "Onboarding Management",
     "Tenants",
@@ -164,6 +165,7 @@ test("admin sidebar presents the requested hierarchy and disables unsupported de
 
   const destinations = [...navigation.matchAll(/page: "([^"]+)"/g)].map(([, page]) => page);
   assert.deepEqual(destinations, [
+    "developer-operations",
     "overview",
     "performance",
     "onboarding-overview",

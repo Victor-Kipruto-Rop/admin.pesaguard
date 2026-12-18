@@ -1,4 +1,5 @@
 export type AdminPage =
+  | "developer-operations"
   | "overview"
   | "performance"
   | "mpesa-connections"

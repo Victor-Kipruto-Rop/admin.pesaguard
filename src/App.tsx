@@ -67,6 +67,7 @@ import { formatMoney, formatStatus, formatTimestamp } from "./format";
 import { parseOptionalAmounts } from "./moneyContract";
 const TransactionManagement = lazy(() => import("./TransactionManagement"));
 const PerformancePage = lazy(() => import("./PerformancePage"));
+const DeveloperOperations = lazy(() => import("./DeveloperOperations"));
 const MpesaManagement = lazy(() => import("./MpesaManagement"));
 import { RolesPage, UserManagement } from "./UserManagement";
 import OrganizationActions from "./OrganizationActions";
@@ -142,6 +143,11 @@ type NavSection = {
 };
 
 const navigation: NavSection[] = [
+  {
+    title: "Developer platform",
+    icon: Code2,
+    items: [{ page: "developer-operations", label: "Developer operations" }],
+  },
   {
     title: "Dashboard",
     icon: LayoutDashboard,
@@ -458,6 +464,7 @@ const navigation: NavSection[] = [
 ];
 
 const pagePaths: Record<AdminPage, string> = {
+  "developer-operations": "/developer-operations",
   overview: "/",
   performance: "/performance",
   "mpesa-connections": "/integrations/mpesa/connections",
@@ -1807,6 +1814,7 @@ export default function App() {
     : null;
 
   const renderWorkspace = () => {
+    if (page === "developer-operations") return <DeveloperOperations token={session.accessToken} refreshKey={refresh} isDevelopmentPreview={auth.isDevelopmentPreview} />;
     if (page === "transactions" || page === "transactions-c2b" || page === "transactions-b2b" || page === "transactions-b2c" || page === "transactions-stk" || page === "transactions-failed" || page === "transactions-reversals") return <TransactionManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} onNavigate={navigate} />;
     if (page === "users" || page === "administrators") return <UserManagement key={page} token={session.accessToken} refreshKey={refresh} currentUserId={session.identity.id} administrators={page === "administrators"} />;
     if (page === "roles") return <RolesPage token={session.accessToken} refreshKey={refresh} />;
