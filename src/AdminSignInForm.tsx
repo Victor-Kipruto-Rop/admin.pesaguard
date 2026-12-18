@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, Eye, EyeOff, KeyRound, LoaderCircle, Mail, RefreshCw, ShieldCheck } from "lucide-react";
 import {
-  AdminAccountSetupRequired, AdminApiError, AdminEmailChallenge, completeAdminPasswordReset, googleSignInUrl,
+  AdminAccountSetupRequired, AdminApiError, AdminEmailChallenge, completeAdminPasswordReset,
   requestAdminPasswordReset, resendAdminEmailChallenge, signInAdmin, verifyAdminEmailChallenge,
 } from "./api";
 import { AdminAuthFrame, AdminAuthHeading } from "./auth/AdminAuthFrame";
@@ -265,7 +265,6 @@ export default function AdminSignInForm({ onSignedIn, sessionError = "" }: {
       </button>}
     </form>}
     {signIn && <div className="admin-developer-auth__connected">
-      <a className="admin-developer-auth__button is-secondary" href={googleSignInUrl()} target="_blank" rel="noreferrer">Continue with PesaGuard sign-in</a>
       <button type="button" className="admin-developer-auth__link" disabled={busy} onClick={onSignedIn}>I already signed in · check session</button>
     </div>}
   </>;
