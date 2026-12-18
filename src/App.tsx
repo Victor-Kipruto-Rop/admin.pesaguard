@@ -14,6 +14,7 @@ import {
   Command,
   CreditCard,
   Database,
+  Eye,
   FileCheck2,
   FileSearch,
   FileText,
@@ -72,6 +73,7 @@ const PerformancePage = lazy(() => import("./PerformancePage"));
 const MpesaManagement = lazy(() => import("./MpesaManagement"));
 import { RolesPage, UserManagement } from "./UserManagement";
 import OrganizationActions from "./OrganizationActions";
+import AccessRequestDialog from "./AccessRequestDialog";
 import { assertOrganizationDirectory, parseOrganizationDetail } from "./organizationContract";
 import { AdminSignInScreen, isAdminRecoveryLocation } from "./AdminSignInForm";
 import { parseControlCentreIdentity } from "./identityRole";
@@ -1129,6 +1131,153 @@ function DataTable({
   );
 }
 
+const tenantDirectoryViews = [
+  { page: "organizations", status: "", tab: "All Tenants", title: "All tenant organizations", description: "Browse organizations across the platform and open an exact tenant record." },
+  { page: "active-tenants", status: "active", tab: "Active Tenants", title: "Active tenant organizations", description: "Review organizations with active workspace access." },
+  { page: "pending-tenants", status: "pending", tab: "Pending Tenants", title: "Pending tenant organizations", description: "Review organizations awaiting verification, approval, or provisioning." },
+  { page: "suspended-tenants", status: "suspended", tab: "Suspended Tenants", title: "Suspended tenant organizations", description: "Review organizations with temporarily restricted workspace access." },
+] as const;
+
+type TenantView = (typeof tenantDirectoryViews)[number];
+
+function TenantDirectory({
+  view, formSearch, setFormSearch, formStatus, setFormStatus, applyFilters, result, offset, onPage, onRefresh,
+  onOpenOrganization, token, isDevelopmentPreview, refreshKey, onNavigate,
+}: {
+  view: TenantView;
+  formSearch: string;
+  setFormSearch: (value: string) => void;
+  formStatus: string;
+  setFormStatus: (value: string) => void;
+  applyFilters: (event: FormEvent<HTMLFormElement>) => void;
+  result: PageState<PageResult<Record<string, unknown>>>;
+  offset: number;
+  onPage: (offset: number) => void;
+  onRefresh: () => void;
+  onOpenOrganization: (id: string) => void;
+  token: string;
+  isDevelopmentPreview: boolean;
+  refreshKey: number;
+  onNavigate: (page: AdminPage) => void;
+}) {
+  const [selected, setSelected] = useState<{ id: string; tenantId: string; name: string } | null>(null);
+  const queueTitle = useRef<HTMLHeadingElement>(null);
+  const rows = result.kind === "ready" ? result.data.items : [];
+  const total = result.kind === "ready" ? result.data.total : 0;
+  const count = (n: number) => n.toLocaleString("en-KE");
+
+  const closeDetails = () => {
+    const id = selected?.id;
+    setSelected(null);
+    window.requestAnimationFrame(() => {
+      (id ? document.getElementById(`tenant-view-${id}`) ?? queueTitle.current : queueTitle.current)?.focus({ preventScroll: true });
+    });
+  };
+
+  return (
+    <div className="access-request-queue tenant-directory">
+      <header className="access-request-queue__header">
+        <div>
+          <p className="eyebrow">Tenant management</p>
+          <h1>{view.title}</h1>
+          <p>{isDevelopmentPreview ? "Local sample data. Tenant changes are not available in preview." : view.description}</p>
+        </div>
+        <button type="button" className="button button--secondary" disabled={result.kind === "loading"} onClick={onRefresh}>
+          <RefreshCw size={16} aria-hidden="true" /> Refresh
+        </button>
+      </header>
+      <nav className="onboarding-tabs" aria-label="Tenant directory views">
+        {tenantDirectoryViews.map((tab) => (
+          <button type="button" key={tab.page} aria-current={view.page === tab.page ? "page" : undefined}
+            className={view.page === tab.page ? "onboarding-tabs__active" : ""} onClick={() => onNavigate(tab.page)}>
+            {tab.tab}
+          </button>
+        ))}
+      </nav>
+      <section className="access-request-queue__card" aria-labelledby="tenant-directory-title">
+        <div className="access-request-queue__card-heading">
+          <div>
+            <h2 id="tenant-directory-title" ref={queueTitle} tabIndex={-1}>Tenant directory</h2>
+            <p>Open a tenant to see its organization profile, activity, and access controls.</p>
+          </div>
+          {result.kind === "ready" && <span className="access-request-queue__count" role="status">{count(total)} {total === 1 ? "tenant" : "tenants"}</span>}
+        </div>
+        <form className="access-request-queue__filters" onSubmit={applyFilters}>
+          <div className="access-request-queue__quick-filters tenant-directory__filters">
+            <label className="filter-field">
+              <span>Search organizations</span>
+              <input value={formSearch} onChange={(event) => setFormSearch(event.target.value)} maxLength={100} autoComplete="off" placeholder="Organization name or slug" />
+            </label>
+            {!view.status && <label className="filter-field">
+              <span>Organization status</span>
+              <input value={formStatus} onChange={(event) => setFormStatus(event.target.value)} maxLength={32}
+                placeholder="All statuses" list="tenant-directory-status-options" />
+              <datalist id="tenant-directory-status-options">
+                {["active", "pending", "pending_verification", "pending_approval", "pending_provisioning", "suspended", "deactivated", "terminated"].map((status) =>
+                  <option value={status} key={status}>{formatStatus(status)}</option>
+                )}
+              </datalist>
+            </label>}
+            <button type="submit" className="button button--primary"><Search size={15} aria-hidden="true" /> Apply filters</button>
+          </div>
+        </form>
+        {result.kind === "error" && (
+          <div className="access-request-queue__state">
+            <p className="inline-error" role="alert">{result.message}</p>
+            <button type="button" className="button button--secondary" onClick={onRefresh}>Try again</button>
+          </div>
+        )}
+        {result.kind === "loading" && <p className="access-request-queue__state" role="status">Loading tenants…</p>}
+        {result.kind === "ready" && rows.length === 0 && <p className="access-request-queue__state">No tenants match this view.</p>}
+        {rows.length > 0 && (
+          <>
+            <div className="access-request-queue__columns" aria-hidden="true">
+              <span>Organization</span><span>Tenant</span><span>Account status</span><span>Registered</span><span>Action</span>
+            </div>
+            <ul className="access-request-queue__list" aria-label="Tenant organizations">
+              {rows.map((row) => {
+                const id = String(row.id), tenantId = String(row.tenant_id), name = String(row.name);
+                return (
+                  <li className="access-request-queue__row" key={id}>
+                    <div className="access-request-queue__organization">
+                      <strong>{name}</strong><small>{formatStatus(row.onboarding_method)}</small>
+                    </div>
+                    <div className="access-request-queue__person"><span>{tenantId}</span></div>
+                    <div className="access-request-queue__status"><StatusBadge value={row.status} /></div>
+                    <time dateTime={typeof row.created_at === "string" ? row.created_at : undefined}>{formatTimestamp(row.created_at)}</time>
+                    <button id={`tenant-view-${id}`} type="button" className="button button--secondary access-request-queue__view"
+                      aria-haspopup="dialog" aria-label={`View ${name}, tenant ${tenantId}`}
+                      onClick={() => setSelected({ id, tenantId, name })}>
+                      <Eye size={16} aria-hidden="true" /> View
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {result.kind === "ready" && total > 0 && (
+          <div className="table-footer access-request-queue__pagination">
+            <span>{rows.length ? `${count(offset + 1)}–${count(offset + rows.length)} of ${count(total)}` : `0 shown of ${count(total)}`}</span>
+            <div className="pagination">
+              <button type="button" aria-label="Previous tenant page" disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - 25))}><ChevronLeft size={17} aria-hidden="true" /></button>
+              <button type="button" aria-label="Next tenant page" disabled={offset + 25 >= total} onClick={() => onPage(offset + 25)}><ChevronRight size={17} aria-hidden="true" /></button>
+            </div>
+          </div>
+        )}
+      </section>
+      {selected && (
+        <AccessRequestDialog key={selected.id} title={selected.name} eyebrow="Tenant details"
+          metadata={`Tenant ${selected.tenantId} · Organization ${selected.id}`} closeLabel="Close tenant details" onClose={closeDetails}>
+          <OrganizationDetailPage organizationId={selected.id} expectedTenantId={selected.tenantId} token={token}
+            isDevelopmentPreview={isDevelopmentPreview} refreshKey={refreshKey} inDrawer onChanged={onRefresh}
+            onOpenFullPage={() => onOpenOrganization(selected.id)} />
+        </AccessRequestDialog>
+      )}
+    </div>
+  );
+}
+
 function ListWorkspace({
   page,
   token,
@@ -1136,8 +1285,8 @@ function ListWorkspace({
   searchTarget,
   refreshKey,
   onOpenOrganization,
-  fixedStatus = "",
-  title,
+  tenantView,
+  onTenantNavigate,
 }: {
   page: ListPageKey;
   token: string;
@@ -1145,15 +1294,16 @@ function ListWorkspace({
   searchTarget: { query: string; nonce: number } | null;
   refreshKey: number;
   onOpenOrganization: (id: string) => void;
-  fixedStatus?: string;
-  title?: string;
+  tenantView?: TenantView;
+  onTenantNavigate?: (page: AdminPage) => void;
 }) {
   const config = listPages[page]!;
+  const fixedStatus = tenantView?.status ?? "";
   const [formSearch, setFormSearch] = useState("");
-  const [formStatus, setFormStatus] = useState(fixedStatus);
+  const [formStatus, setFormStatus] = useState<string>(fixedStatus);
   const [formTenant, setFormTenant] = useState("");
   const [formSeverity, setFormSeverity] = useState("");
-  const [filters, setFilters] = useState({ search: "", status: fixedStatus, tenant: "", severity: "" });
+  const [filters, setFilters] = useState<{ search: string; status: string; tenant: string; severity: string }>({ search: "", status: fixedStatus, tenant: "", severity: "" });
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<PageState<PageResult<Record<string, unknown>>>>({ kind: "loading" });
@@ -1196,19 +1346,27 @@ function ListWorkspace({
 
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setFilters({ search: formSearch, status: formStatus, tenant: formTenant, severity: formSeverity });
+    setFilters({ search: formSearch, status: page === "organizations" ? formStatus.trim().toLowerCase() : formStatus, tenant: formTenant, severity: formSeverity });
     setOffset(0);
   };
   const items = result.kind === "ready" ? result.data.items : [];
   const total = result.kind === "ready" ? result.data.total : 0;
   const message = result.kind === "error" ? result.message : "";
 
+  if (tenantView && onTenantNavigate) {
+    return <TenantDirectory view={tenantView} formSearch={formSearch} setFormSearch={setFormSearch}
+      formStatus={formStatus} setFormStatus={setFormStatus} applyFilters={applyFilters} result={result}
+      offset={offset} onPage={setOffset} onRefresh={() => setRetry((value) => value + 1)}
+      token={token} isDevelopmentPreview={isDevelopmentPreview} refreshKey={refreshKey}
+      onOpenOrganization={onOpenOrganization} onNavigate={onTenantNavigate} />;
+  }
+
   return (
     <>
       <section className="page-intro">
         <div>
           <p className="eyebrow">Platform workspace</p>
-          <h1>{title ?? config.title}</h1>
+          <h1>{config.title}</h1>
           <p>{isDevelopmentPreview
             ? "Local tenant-app sample records. Filters work against the shared synthetic dataset; changes are not persisted."
             : config.description}</p>
@@ -1274,11 +1432,17 @@ function ListWorkspace({
   );
 }
 
-function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview, refreshKey }: {
+function OrganizationDetailPage({
+  token, organizationId, isDevelopmentPreview, refreshKey, expectedTenantId, inDrawer = false, onChanged, onOpenFullPage,
+}: {
   token: string;
   organizationId: string;
   refreshKey: number;
   isDevelopmentPreview: boolean;
+  expectedTenantId?: string;
+  inDrawer?: boolean;
+  onChanged?: () => void;
+  onOpenFullPage?: () => void;
 }) {
   const [result, setResult] = useState<PageState<Record<string, unknown>>>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
@@ -1295,6 +1459,9 @@ function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview, r
     adminRequest<unknown>(`/api/v1/admin/organizations/${encodeURIComponent(organizationId)}`, token, controller.signal)
       .then((data) => {
         const organization = parseOrganizationDetail(data, organizationId);
+        if (expectedTenantId && organization.tenant_id !== expectedTenantId) {
+          throw new Error("The API returned details for a different tenant. No access actions were opened.");
+        }
         if (!controller.signal.aborted) setResult({ kind: "ready", data: organization });
       })
       .catch((error: unknown) => {
@@ -1302,52 +1469,63 @@ function OrganizationDetailPage({ token, organizationId, isDevelopmentPreview, r
         setResult({ kind: "error", ...friendlyError(error) });
       });
     return () => controller.abort();
-  }, [isDevelopmentPreview, organizationId, retry, token, refreshKey]);
+  }, [expectedTenantId, isDevelopmentPreview, organizationId, retry, token, refreshKey]);
 
-  return (
+  const data = result.kind === "ready" && result.data.id === organizationId
+    && (!expectedTenantId || result.data.tenant_id === expectedTenantId) ? result.data : null;
+  const details = (
     <>
-      <section className="page-intro">
-        <div>
-          <p className="eyebrow">Tenant management / organization</p>
-          <h1>{result.kind === "ready" ? String(result.data.name) : "Organization details"}</h1>
-          <p>{isDevelopmentPreview
-            ? "Local sample activity for the tenant app developer preview."
-            : "Organization-level activity is scoped using its persisted tenant identifier."}</p>
-        </div>
-        {result.kind === "ready" && <StatusBadge value={result.data.status} />}
-      </section>
-      {result.kind === "loading" && <LoadingState />}
+      {result.kind === "loading" && <LoadingState label="Loading tenant details…" />}
       {result.kind === "error" && <StateMessage title="Organization details unavailable" message={result.message} onRetry={() => setRetry((value) => value + 1)} />}
-      {result.kind === "ready" && (
+      {data && (
         <>
-          <section className="detail-grid">
-            <DetailValue label="Organization ID" value={result.data.id} />
-            <DetailValue label="Tenant ID" value={result.data.tenant_id} />
-            <DetailValue label="Slug" value={result.data.slug} />
-            <DetailValue label="Onboarding method" value={formatStatus(result.data.onboarding_method)} />
-            <DetailValue label="Registered" value={formatTimestamp(result.data.created_at)} />
-            <DetailValue label="Last updated" value={formatTimestamp(result.data.updated_at)} />
+          {inDrawer && <div className="tenant-detail__toolbar">
+            <StatusBadge value={data.status} />
+            <button type="button" className="button button--text" onClick={onOpenFullPage}>Open full page <ChevronRight size={16} aria-hidden="true" /></button>
+          </div>}
+          <section className="onboarding-subsection tenant-detail__section">
+            <h2>Organization profile</h2>
+            <dl className="onboarding-contact-grid">
+              <div><dt>Organization ID</dt><dd>{String(data.id)}</dd></div>
+              <div><dt>Tenant ID</dt><dd>{String(data.tenant_id)}</dd></div>
+              <div><dt>Slug</dt><dd>{typeof data.slug === "string" && data.slug ? data.slug : "Not recorded"}</dd></div>
+              <div><dt>Onboarding method</dt><dd>{formatStatus(data.onboarding_method)}</dd></div>
+              <div><dt>Registered</dt><dd>{formatTimestamp(data.created_at)}</dd></div>
+              <div><dt>Last updated</dt><dd>{formatTimestamp(data.updated_at)}</dd></div>
+            </dl>
           </section>
-          <section className="metric-grid metric-grid--detail">
-            {Object.entries(isRecord(result.data.activity) ? result.data.activity : {}).map(([label, count]) => (
-              <div className="metric-card metric-card--static" key={label}>
-                <span className="metric-card__icon"><Activity size={17} aria-hidden="true" /></span>
-                <span className="metric-card__value">{Number(count).toLocaleString("en-KE")}</span>
-                <span className="metric-card__label">{formatStatus(label)}</span>
-                <span className="metric-card__hint">{isDevelopmentPreview ? "Synthetic tenant-app sample records" : "Persisted records in this tenant"}</span>
-              </div>
-            ))}
+          <section className="onboarding-subsection tenant-detail__section">
+            <h2>Tenant activity</h2>
+            {Object.keys(isRecord(data.activity) ? data.activity : {}).length > 0 ? (
+              <dl className="onboarding-queue-metrics tenant-detail__metrics">
+                {Object.entries(isRecord(data.activity) ? data.activity : {}).map(([label, value]) => (
+                  <div key={label}><dt>{formatStatus(label)}</dt><dd>{Number(value).toLocaleString("en-KE")}</dd></div>
+                ))}
+              </dl>
+            ) : <p className="onboarding-help">No activity counts were reported.</p>}
           </section>
-          <OrganizationActions key={`${organizationId}-${result.data.status}`} token={token} organizationId={organizationId}
-            status={String(result.data.status)} disabled={isDevelopmentPreview} onChanged={() => setRetry((value) => value + 1)} />
+          <OrganizationActions key={`${organizationId}-${data.status}`} token={token} organizationId={organizationId}
+            status={String(data.status)} disabled={isDevelopmentPreview} onChanged={() => { setRetry((value) => value + 1); onChanged?.(); }} />
         </>
       )}
     </>
   );
-}
 
-function DetailValue({ label, value }: { label: string; value: unknown }) {
-  return <div className="detail-value"><span>{label}</span><strong>{String(value ?? "—")}</strong></div>;
+  if (inDrawer) return <div className="onboarding-detail access-request-detail tenant-detail">{details}</div>;
+
+  return (
+    <section className="access-request-queue tenant-detail">
+      <header className="access-request-queue__header">
+        <div>
+          <p className="eyebrow">Tenant management</p>
+          <h1>{data ? String(data.name) : "Organization details"}</h1>
+          <p>{isDevelopmentPreview ? "Local sample data. Tenant changes are not available in preview." : "Organization profile, recorded activity, and access controls."}</p>
+        </div>
+        {data && <StatusBadge value={data.status} />}
+      </header>
+      <div className="tenant-detail__content">{details}</div>
+    </section>
+  );
 }
 
 function ServicesPage({
@@ -1815,14 +1993,11 @@ export default function App() {
     if (page === "transactions" || page === "transactions-c2b" || page === "transactions-b2b" || page === "transactions-b2c" || page === "transactions-stk" || page === "transactions-failed" || page === "transactions-reversals") return <TransactionManagement key={page} view={page} token={session.accessToken} refreshKey={refresh} onNavigate={navigate} />;
     if (page === "users" || page === "administrators") return <UserManagement key={page} token={session.accessToken} refreshKey={refresh} currentUserId={session.identity.id} administrators={page === "administrators"} />;
     if (page === "roles") return <RolesPage token={session.accessToken} refreshKey={refresh} />;
-    const tenantViews: Record<string, { status: string; title: string }> = {
-      "active-tenants": { status: "active", title: "Active tenant organizations" },
-      "pending-tenants": { status: "pending", title: "Pending tenant organizations" },
-      "suspended-tenants": { status: "suspended", title: "Suspended tenant organizations" },
-    };
-    if (tenantViews[page]) return <ListWorkspace key={page} page="organizations" token={session.accessToken}
-      fixedStatus={tenantViews[page].status} title={tenantViews[page].title} isDevelopmentPreview={auth.isDevelopmentPreview}
-      searchTarget={null} refreshKey={refresh} onOpenOrganization={openOrganization} />;
+    const tenantView = tenantDirectoryViews.find((view) => view.page === page);
+    if (tenantView) return <ListWorkspace key={page} page="organizations" token={session.accessToken}
+      tenantView={tenantView} onTenantNavigate={navigate} isDevelopmentPreview={auth.isDevelopmentPreview}
+      searchTarget={page === "organizations" && listSearch?.page === "organizations" ? listSearch : null}
+      refreshKey={refresh} onOpenOrganization={openOrganization} />;
     if (page === "approved-businesses" || page === "rejected-applications" || page === "verification-history") {
       return <OnboardingApplicationsPage key={page} token={session.accessToken} onNavigate={navigate} refreshKey={refresh}
         initialStatus={page === "rejected-applications" ? "REJECTED" : ""}
