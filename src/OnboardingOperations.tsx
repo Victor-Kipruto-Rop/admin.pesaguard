@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Inbox,
   Layers3,
+  Eye,
   FileCheck2,
   RefreshCw,
   Search,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { AdminApiError, adminDownload, adminMutation, adminRequest } from "./api";
 import { formatStatus, formatTimestamp } from "./format";
+import AccessRequestDialog from "./AccessRequestDialog";
 import { useToast } from "./ToastNotifications";
 import type { AdminPage } from "./types";
 
@@ -701,18 +703,31 @@ export function WorkspaceTabs({
   );
 }
 
+type AccessRequestDetailTab = "submission" | "review" | "activity" | "workspace";
+
+const requestDetailTabs: Array<{ id: AccessRequestDetailTab; label: string }> = [
+  { id: "submission", label: "Submission" },
+  { id: "review", label: "Review & decisions" },
+  { id: "activity", label: "Activity & notes" },
+  { id: "workspace", label: "Workspace" },
+];
+
 function RequestDetailPanel({
   item,
   token,
   reviewers,
   onNavigate,
   onChanged,
+  activeTab,
+  onTabChange,
 }: {
   item: AssistedRequestDetail;
   token: string;
   reviewers: AssistedReviewer[];
   onNavigate: (page: AdminPage) => void;
   onChanged: () => void;
+  activeTab: AccessRequestDetailTab;
+  onTabChange: (tab: AccessRequestDetailTab) => void;
 }) {
   const [nextStatus, setNextStatus] = useState("");
   const [customerUpdate, setCustomerUpdate] = useState("");
@@ -1126,50 +1141,16 @@ function RequestDetailPanel({
   };
 
   return (
-    <section className="onboarding-detail" aria-label={`Request ${item.reference}`}>
-      <div className="onboarding-detail__heading">
-        <div>
-          <p className="eyebrow">{item.request_type === "access_application" ? "Access application" : "Assisted onboarding"}</p>
-          <h2>{item.organization_name}</h2>
-          <p>{item.reference} · Submitted {formatTimestamp(item.created_at)}</p>
-        </div>
+    <section className="onboarding-detail access-request-detail" aria-label={`Request ${item.reference}`}>
+      <div className="access-request-detail__context">
+        <span>{formatStatus(item.request_type)}</span>
         <StatusBadge value={item.status} />
       </div>
-      {item.expired_at ? (
-        <p className="onboarding-last-update">Expired {formatTimestamp(item.expired_at)} after 30 days without activity.</p>
-      ) : item.expires_at ? (
-        <p className="onboarding-last-update">Inactivity deadline: {formatTimestamp(item.expires_at)}. Activity or an applicant response restarts the 30-day period.</p>
-      ) : null}
-
-      <dl className="onboarding-contact-grid">
-        <div><dt>Applicant</dt><dd>{item.full_name}</dd></div>
-        <div><dt>Work email</dt><dd>{item.email}</dd></div>
-        <div><dt>Last updated</dt><dd>{formatTimestamp(item.updated_at)}</dd></div>
-        <div><dt>Request type</dt><dd>{formatStatus(item.request_type)}</dd></div>
-        <div><dt>Requested role</dt><dd>{formatStatus(item.requested_role ?? String(item.details.requested_role ?? "owner"))}</dd></div>
-        <div><dt>Assigned reviewer</dt><dd>{item.assigned_reviewer ?? "Unassigned"}</dd></div>
-      </dl>
-
-      <section className="onboarding-subsection">
-        <h3>Review ownership and internal notes</h3>
-        <div className="onboarding-review-assignment">
-          <label><span>Assign Super Admin reviewer</span><select value={selectedReviewer} onChange={(event) => setSelectedReviewer(event.target.value)}><option value="">Choose reviewer</option>{reviewers.map((reviewer) => <option key={reviewer.id} value={reviewer.id}>{reviewer.name} · {reviewer.email}</option>)}</select></label>
-          <button type="button" className="button button--secondary" disabled={busy || !selectedReviewer} onClick={() => void assignReviewer()}>Assign reviewer</button>
-        </div>
-        <form className="onboarding-action-form" onSubmit={(event) => void addInternalNote(event)}>
-          <label><span>Private administrative note</span><textarea value={internalNote} onChange={(event) => setInternalNote(event.target.value)} maxLength={4000} rows={3} /></label>
-          <button type="submit" className="button button--secondary" disabled={busy || !internalNote.trim()}>Add internal note</button>
-        </form>
-        <ul className="onboarding-request-timeline" aria-label="Request history">
-        {item.events.map((event) => <li key={event.id}><span className="onboarding-timeline-dot" aria-hidden="true" /><div><strong>{event.event_type === "internal_note_added" ? "Private note" : formatStatus(event.event_type)}</strong><time dateTime={event.created_at}>{formatTimestamp(event.created_at)}</time><small>Actor: {event.actor_name || event.actor_user_id || "System"}</small>{typeof event.details.note === "string" && <p>{event.details.note}</p>}{typeof event.details.reviewer_email === "string" && <p>Assigned reviewer: {event.details.reviewer_email}</p>}{event.from_status && event.to_status && event.from_status !== event.to_status && <p>{formatStatus(event.from_status)} → {formatStatus(event.to_status)}</p>}</div></li>)}
-        </ul>
-      </section>
-
       {item.possible_duplicate && (
         <div className="onboarding-warning" role="note">
           <AlertTriangle size={17} aria-hidden="true" />
           <div>
-            <strong>Possible duplicate — review before conversion</strong>
+            <strong>Possible duplicate: review before conversion</strong>
             <p>
               {item.duplicate_reference ? `Matched request ${item.duplicate_reference}. ` : ""}
               {item.duplicate_match_reasons.map(formatStatus).join(", ") || "Compare the request details before proceeding."}
@@ -1178,362 +1159,399 @@ function RequestDetailPanel({
         </div>
       )}
 
-      <section className="onboarding-subsection">
-        <h3>Submitted information</h3>
-        <dl className="onboarding-information">
-          {Object.entries(item.details).filter(([key]) => key !== "certificate").map(([key, value]) => (
-            <div key={key}>
-              <dt>{formatStatus(key)}</dt>
-              <dd>{Array.isArray(value) ? value.join(", ") : isRecord(value) ? JSON.stringify(value) : String(value ?? "—")}</dd>
-            </div>
-          ))}
+      <nav className="access-request-detail__tabs" aria-label="Request detail sections">
+        {requestDetailTabs.map((tab) => (
+          <button key={tab.id} type="button" aria-pressed={activeTab === tab.id} onClick={() => onTabChange(tab.id)}>{tab.label}</button>
+        ))}
+      </nav>
+      <div className="access-request-detail__tab-panel" hidden={activeTab !== "submission"}>
+        {item.expired_at ? (
+          <p className="onboarding-last-update">Expired {formatTimestamp(item.expired_at)} after 30 days without activity.</p>
+        ) : item.expires_at ? (
+          <p className="onboarding-last-update">Inactivity deadline: {formatTimestamp(item.expires_at)}. Activity or an applicant response restarts the 30-day period.</p>
+        ) : null}
+        <dl className="onboarding-contact-grid">
+          <div><dt>Applicant</dt><dd>{item.full_name}</dd></div>
+          <div><dt>Work email</dt><dd>{item.email}</dd></div>
+          <div><dt>Phone</dt><dd>{item.phone || "Not provided"}</dd></div>
+          <div><dt>Last updated</dt><dd>{formatTimestamp(item.updated_at)}</dd></div>
+          <div><dt>Request type</dt><dd>{formatStatus(item.request_type)}</dd></div>
+          <div><dt>Requested role</dt><dd>{formatStatus(item.requested_role ?? String(item.details.requested_role ?? "owner"))}</dd></div>
+          <div><dt>Assigned reviewer</dt><dd>{item.assigned_reviewer ?? "Unassigned"}</dd></div>
         </dl>
-      </section>
 
-      {hasUnifiedCertificate && (
-        <section className="onboarding-subsection" aria-label="Registration certificate review">
-          <h3>Registration certificate</h3>
-          <p>{typeof certificate.file_name === "string" ? certificate.file_name : "Uploaded certificate"}</p>
-          <p>Review status: <StatusBadge value={typeof certificate.review_status === "string" ? certificate.review_status : "pending_review"} /></p>
-          <button type="button" className="button button--secondary" disabled={busy} onClick={() => void downloadCertificate()}>
-            Download certificate
-          </button>
-          {!(["APPROVED", "FULFILLED", "REJECTED", "CLOSED", "CANCELLED"].includes(item.status)) && (
-            <div className="onboarding-action-form">
-              <button type="button" className="button button--primary" disabled={busy} onClick={() => void reviewCertificate("verified")}>Verify certificate</button>
-              <label><span>Reason if rejecting the certificate</span><textarea value={certificateReason} onChange={(event) => setCertificateReason(event.target.value)} maxLength={1000} rows={2} /></label>
-              <button type="button" className="button button--danger" disabled={busy || !certificateReason.trim()} onClick={() => void reviewCertificate("rejected")}>Reject certificate</button>
-            </div>
-          )}
-          <p className="onboarding-help">Download and inspect the certificate before recording a review. Verification is required before approving this request.</p>
-        </section>
-      )}
-
-      <section className="onboarding-subsection">
-        <h3>Organization and account</h3>
-        {item.organization ? <>
+        <section className="onboarding-subsection">
+          <h3>Submitted information</h3>
+          {Object.keys(item.details).filter((key) => !["certificate", "certificate_sha256", "intake_version"].includes(key)).length === 0 && <p className="empty-inline">No additional submission fields were recorded.</p>}
           <dl className="onboarding-information">
-            <div><dt>Organization identifier</dt><dd>{item.organization.id}</dd></div>
-            <div><dt>Organization status</dt><dd><StatusBadge value={item.organization.status} /></dd></div>
-            <div><dt>Workspace tenant</dt><dd>{item.organization.tenant_id}</dd></div>
-          </dl>
-          <h4>Existing organization administrators</h4>
-          {item.organization.administrators.length ? <ul className="onboarding-notifications">{item.organization.administrators.map((administrator) => <li key={administrator.user_id}><strong>{administrator.name}</strong><span>{administrator.email ?? "Email unavailable"}</span><StatusBadge value={administrator.role} /></li>)}</ul> : <p className="empty-inline">No active organization memberships are recorded yet.</p>}
-        </> : <p className="empty-inline">The organization workspace is created after approval and case conversion.</p>}
-      </section>
-
-      <section className="onboarding-subsection">
-        <h3>Customer communication and review</h3>
-        {["CLOSED", "CANCELLED", "EXPIRED", "REJECTED"].includes(item.status) && <form className="onboarding-action-form" onSubmit={(event) => void reopenRequest(event)}>
-          <label><span>Reopen request (reason sent to applicant)</span><textarea value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} maxLength={1000} rows={3} required /></label>
-          <button type="submit" className="button button--primary" disabled={busy || !reopenReason.trim()}>Reopen request</button>
-        </form>}
-        {item.customer_visible_update && (
-          <p className="onboarding-last-update"><strong>Latest customer update:</strong> {item.customer_visible_update}</p>
-        )}
-        <section className="onboarding-notifications" aria-labelledby="request-notification-status-title">
-          <h4 id="request-notification-status-title">Notification delivery status</h4>
-          {item.notification_warnings.length > 0 && (
-            <div className="onboarding-notification-warning" role="status">
-              <AlertTriangle size={15} aria-hidden="true" />
-              <div>
-                <strong>Some notifications were not queued</strong>
-                <ul>
-                  {item.notification_warnings.map((warning) => (
-                    <li key={warning.id}>
-                      {formatStatus(warning.purpose)} · {formatStatus(warning.reason)} · {formatTimestamp(warning.created_at)}
-                    </li>
-                  ))}
-                </ul>
-                <p>
-                  {item.notification_warnings.some((warning) => warning.retryable)
-                    ? "The encrypted original message can be retried after correcting queue or recipient configuration. Use an approved alternate channel if it still fails."
-                    : "No safe retry snapshot is available for this older failure. Follow up through an approved alternate channel."}
-                </p>
-                {item.notification_warnings.filter((warning) => warning.retryable).map((warning) => (
-                  <button
-                    key={warning.id}
-                    type="button"
-                    className="button button--secondary"
-                    disabled={Boolean(retryingNotification) || busy}
-                    onClick={() => void retryNotificationWarning(warning)}
-                  >
-                    <RefreshCw size={15} aria-hidden="true" />
-                    {retryingNotification === warning.id ? "Queueing…" : `Retry ${formatStatus(warning.purpose)}`}
-                  </button>
-                ))}
+            {Object.entries(item.details).filter(([key]) => !["certificate", "certificate_sha256", "intake_version"].includes(key)).map(([key, value]) => (
+              <div key={key}>
+                <dt>{formatStatus(key)}</dt>
+                <dd>{Array.isArray(value) ? value.join(", ") : isRecord(value) ? JSON.stringify(value) : String(value ?? "—")}</dd>
               </div>
-            </div>
+            ))}
+          </dl>
+        </section>
+
+        {hasUnifiedCertificate && (
+          <section className="onboarding-subsection" aria-label="Registration certificate review">
+            <h3>Registration certificate</h3>
+            <p>{typeof certificate.file_name === "string" ? certificate.file_name : "Uploaded certificate"}</p>
+            <p>Review status: <StatusBadge value={typeof certificate.review_status === "string" ? certificate.review_status : "pending_review"} /></p>
+            <button type="button" className="button button--secondary" disabled={busy} onClick={() => void downloadCertificate()}>
+              Download certificate
+            </button>
+            {!(["APPROVED", "FULFILLED", "REJECTED", "CLOSED", "CANCELLED"].includes(item.status)) && (
+              <div className="onboarding-action-form">
+                <button type="button" className="button button--primary" disabled={busy} onClick={() => void reviewCertificate("verified")}>Verify certificate</button>
+                <label><span>Reason if rejecting the certificate</span><textarea value={certificateReason} onChange={(event) => setCertificateReason(event.target.value)} maxLength={1000} rows={2} /></label>
+                <button type="button" className="button button--danger" disabled={busy || !certificateReason.trim()} onClick={() => void reviewCertificate("rejected")}>Reject certificate</button>
+              </div>
+            )}
+            <p className="onboarding-help">Download and inspect the certificate before recording a review. Verification is required before approving this request.</p>
+          </section>
+        )}
+
+      </div>
+      <div className="access-request-detail__tab-panel" hidden={activeTab !== "review"}>
+        <section className="onboarding-subsection">
+          <h3>Customer communication and review</h3>
+          {["CLOSED", "CANCELLED", "EXPIRED", "REJECTED"].includes(item.status) && <form className="onboarding-action-form" onSubmit={(event) => void reopenRequest(event)}>
+            <label><span>Reopen request (reason sent to applicant)</span><textarea value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} maxLength={1000} rows={3} required /></label>
+            <button type="submit" className="button button--primary" disabled={busy || !reopenReason.trim()}>Reopen request</button>
+          </form>}
+          {item.customer_visible_update && (
+            <p className="onboarding-last-update"><strong>Latest customer update:</strong> {item.customer_visible_update}</p>
           )}
-          {item.notifications.length === 0 ? (
-            <p className="empty-inline">
-              {item.notification_warnings.length > 0
-                ? "No queued notifications are recorded for this request."
-                : "No notification issues are recorded for this request."}
-            </p>
-          ) : (
-            <ul>
-              {item.notifications.map((notification) => (
-                <li key={notification.id}>
-                  <div>
-                    <strong>{formatStatus(notification.purpose)}</strong>
-                    <StatusBadge value={notification.outbox_status ?? notification.status} />
-                    <span>
-                      {notification.attempt_count > 0
-                        ? `${notification.attempt_count}/${notification.max_attempts} attempts`
-                        : "Not yet attempted"}
-                    </span>
-                    {notification.failure_code && <span>Failure code: {notification.failure_code}</span>}
-                  </div>
-                  {notification.retryable && (
+          <section className="onboarding-notifications" aria-labelledby="request-notification-status-title">
+            <h4 id="request-notification-status-title">Notification delivery status</h4>
+            {item.notification_warnings.length > 0 && (
+              <div className="onboarding-notification-warning" role="status">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <div>
+                  <strong>Some notifications were not queued</strong>
+                  <ul>
+                    {item.notification_warnings.map((warning) => (
+                      <li key={warning.id}>
+                        {formatStatus(warning.purpose)} · {formatStatus(warning.reason)} · {formatTimestamp(warning.created_at)}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    {item.notification_warnings.some((warning) => warning.retryable)
+                      ? "The encrypted original message can be retried after correcting queue or recipient configuration. Use an approved alternate channel if it still fails."
+                      : "No safe retry snapshot is available for this older failure. Follow up through an approved alternate channel."}
+                  </p>
+                  {item.notification_warnings.filter((warning) => warning.retryable).map((warning) => (
                     <button
+                      key={warning.id}
                       type="button"
                       className="button button--secondary"
                       disabled={Boolean(retryingNotification) || busy}
-                      onClick={() => void retryNotification(notification)}
+                      onClick={() => void retryNotificationWarning(warning)}
                     >
                       <RefreshCw size={15} aria-hidden="true" />
-                      {retryingNotification === notification.id ? "Queueing…" : "Retry notification"}
+                      {retryingNotification === warning.id ? "Queueing…" : `Retry ${formatStatus(warning.purpose)}`}
                     </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="onboarding-help">A queued retry or provider acceptance does not confirm delivery to the recipient.</p>
-        </section>
-        {allowedTransitions.length > 0 ? (
-          <form className="onboarding-action-form" onSubmit={(event) => void submitUpdate(event)}>
-            <label>
-              <span>Change request status</span>
-              <select value={nextStatus} onChange={(event) => setNextStatus(event.target.value)}>
-                <option value="">Keep current status</option>
-                {allowedTransitions.map((status) => <option value={status} key={status}>{formatStatus(status)}</option>)}
-              </select>
-            </label>
-            <label>
-              <span>Customer-visible update{statusNeedsCustomerReason ? " (required)" : ""}</span>
-              <textarea
-                value={customerUpdate}
-                onChange={(event) => setCustomerUpdate(event.target.value)}
-                maxLength={1000}
-                rows={3}
-                aria-describedby="request-update-help"
-              />
-            </label>
-            <p id="request-update-help" className="onboarding-help">
-              Approval, rejection, hold, and cancellation decisions require an explanation. Email queueing does not confirm delivery.
-            </p>
-            {nextStatus === "APPROVED" && item.possible_duplicate && (
-              <label><span>Duplicate review rationale (required)</span><textarea value={duplicateReviewReason} onChange={(event) => setDuplicateReviewReason(event.target.value)} maxLength={1000} rows={2} /></label>
+                  ))}
+                </div>
+              </div>
             )}
-            <button type="submit" className="button button--primary" disabled={busy || !canUpdate}>
-              <CheckCircle2 size={15} aria-hidden="true" /> Save request update
-            </button>
-          </form>
-        ) : (
-          <p className="empty-inline">This request has no further status transitions.</p>
-        )}
-      </section>
-
-      {item.case && (
-        <section className="onboarding-subsection" aria-label="Assisted onboarding engagement">
-          <h3>Contact, follow-up and sessions</h3>
-          {engagementError && <p className="inline-error" role="alert">{engagementError}</p>}
-          {engagementLoading ? (
-            <p className="empty-inline">Loading engagement history…</p>
+            {item.notifications.length === 0 ? (
+              <p className="empty-inline">
+                {item.notification_warnings.length > 0
+                  ? "No queued notifications are recorded for this request."
+                  : "No notification issues are recorded for this request."}
+              </p>
+            ) : (
+              <ul>
+                {item.notifications.map((notification) => (
+                  <li key={notification.id}>
+                    <div>
+                      <strong>{formatStatus(notification.purpose)}</strong>
+                      <StatusBadge value={notification.outbox_status ?? notification.status} />
+                      <span>
+                        {notification.attempt_count > 0
+                          ? `${notification.attempt_count}/${notification.max_attempts} attempts`
+                          : "Not yet attempted"}
+                      </span>
+                      {notification.failure_code && <span>Failure code: {notification.failure_code}</span>}
+                    </div>
+                    {notification.retryable && (
+                      <button
+                        type="button"
+                        className="button button--secondary"
+                        disabled={Boolean(retryingNotification) || busy}
+                        onClick={() => void retryNotification(notification)}
+                      >
+                        <RefreshCw size={15} aria-hidden="true" />
+                        {retryingNotification === notification.id ? "Queueing…" : "Retry notification"}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="onboarding-help">A queued retry or provider acceptance does not confirm delivery to the recipient.</p>
+          </section>
+          {allowedTransitions.length > 0 ? (
+            <form className="onboarding-action-form" onSubmit={(event) => void submitUpdate(event)}>
+              <label>
+                <span>Change request status</span>
+                <select value={nextStatus} onChange={(event) => setNextStatus(event.target.value)}>
+                  <option value="">Keep current status</option>
+                  {allowedTransitions.map((status) => <option value={status} key={status}>{formatStatus(status)}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Customer-visible update{statusNeedsCustomerReason ? " (required)" : ""}</span>
+                <textarea
+                  value={customerUpdate}
+                  onChange={(event) => setCustomerUpdate(event.target.value)}
+                  maxLength={1000}
+                  rows={3}
+                  aria-describedby="request-update-help"
+                />
+              </label>
+              <p id="request-update-help" className="onboarding-help">
+                Approval, rejection, hold, and cancellation decisions require an explanation. Email queueing does not confirm delivery.
+              </p>
+              {nextStatus === "APPROVED" && item.possible_duplicate && (
+                <label><span>Duplicate review rationale (required)</span><textarea value={duplicateReviewReason} onChange={(event) => setDuplicateReviewReason(event.target.value)} maxLength={1000} rows={2} /></label>
+              )}
+              <button type="submit" className="button button--primary" disabled={busy || !canUpdate}>
+                <CheckCircle2 size={15} aria-hidden="true" /> Save request update
+              </button>
+            </form>
           ) : (
-            <>
-              <form className="onboarding-action-form" onSubmit={(event) => void recordActivity(event)}>
-                <label><span>Activity type</span>
-                  <select value={activityType} onChange={(event) => setActivityType(event.target.value)}>
-                    <option value="initial_contact">Initial contact</option>
-                    <option value="follow_up_call">Follow-up call</option>
-                    <option value="email">Email</option>
-                    <option value="meeting">Meeting</option>
-                    <option value="video_consultation">Video consultation</option>
-                    <option value="business_response">Business response</option>
-                    <option value="missed_contact">Missed contact</option>
-                    <option value="other">Other</option>
-                  </select>
-                </label>
-                <label><span>Contact method</span>
-                  <select value={contactMethod} onChange={(event) => setContactMethod(event.target.value)}>
-                    <option value="email">Email</option>
-                    <option value="phone">Phone</option>
-                    <option value="meeting">Meeting</option>
-                    <option value="video">Video</option>
-                    <option value="other">Other</option>
-                  </select>
-                </label>
-                <label><span>Outcome</span>
-                  <select value={activityOutcome} onChange={(event) => setActivityOutcome(event.target.value)}>
-                    <option value="contact_successful">Contact successful</option>
-                    <option value="no_response">No response</option>
-                    <option value="callback_requested">Callback requested</option>
-                    <option value="interested">Interested</option>
-                    <option value="not_interested">Not interested</option>
-                    <option value="needs_information">Needs information</option>
-                    <option value="postponed">Postponed</option>
-                    <option value="other">Other</option>
-                  </select>
-                </label>
-                <label><span>Occurred at</span><input type="datetime-local" value={activityOccurredAt} onChange={(event) => setActivityOccurredAt(event.target.value)} /></label>
-                <label><span>Follow-up due (optional)</span><input type="datetime-local" value={followUpAt} onChange={(event) => setFollowUpAt(event.target.value)} /></label>
-                <label><span>Contact note</span><textarea value={activityMessage} onChange={(event) => setActivityMessage(event.target.value)} maxLength={4000} rows={3} /></label>
-                <button type="submit" className="button button--secondary" disabled={busy || !activityMessage.trim()}><CheckCircle2 size={15} aria-hidden="true" /> Record contact</button>
-              </form>
-
-              {activities.length > 0 && (
-                <ul className="onboarding-notifications" aria-label="Contact history">
-                  {activities.map((activity) => (
-                    <li key={activity.id}>
-                      <strong>{formatStatus(activity.activity_type)} · {formatStatus(activity.contact_method)}</strong>
-                      <StatusBadge value={activity.outcome} />
-                      <span>{formatTimestamp(activity.occurred_at)}</span>
-                      {typeof activity.summary === "string" && <p>{activity.summary}</p>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <form className="onboarding-action-form" onSubmit={(event) => void scheduleSession(event)}>
-                <label><span>Session start</span><input type="datetime-local" value={sessionStartsAt} onChange={(event) => setSessionStartsAt(event.target.value)} /></label>
-                <label><span>Session end</span><input type="datetime-local" value={sessionEndsAt} onChange={(event) => setSessionEndsAt(event.target.value)} /></label>
-                <label><span>Session type</span>
-                  <select value={sessionType} onChange={(event) => setSessionType(event.target.value)}>
-                    <option value="video_meeting">Video meeting</option>
-                    <option value="in_person">In person</option>
-                    <option value="telephone">Telephone</option>
-                    <option value="other">Other</option>
-                  </select>
-                </label>
-                <label><span>Verified meeting link (optional)</span><input type="url" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} maxLength={2048} /></label>
-                <label><span>Preparation instructions</span><textarea value={sessionPreparation} onChange={(event) => setSessionPreparation(event.target.value)} maxLength={4000} rows={3} /></label>
-                <button type="submit" className="button button--primary" disabled={busy || !sessionStartsAt || !sessionEndsAt}><FileCheck2 size={15} aria-hidden="true" /> Schedule session</button>
-              </form>
-
-              {sessions.length > 0 && (
-                <ul className="onboarding-notifications" aria-label="Scheduled sessions">
-                  {sessions.map((session) => (
-                    <li key={session.id}>
-                      <strong>{formatStatus(session.session_type)}</strong>
-                      <StatusBadge value={session.status} />
-                      <span>{formatTimestamp(session.starts_at)}–{formatTimestamp(session.ends_at)} · {session.time_zone}</span>
-                      {typeof session.location_or_link === "string" && session.location_or_link && (
-                        <a href={session.location_or_link} target="_blank" rel="noreferrer">Open meeting link</a>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
+            <p className="empty-inline">This request has no further status transitions.</p>
           )}
         </section>
-      )}
 
-      {item.status === "APPROVED" && !item.converted && (
+      </div>
+      <div className="access-request-detail__tab-panel" hidden={activeTab !== "activity"}>
         <section className="onboarding-subsection">
-          <h3>Create the onboarding case</h3>
-          <form className="onboarding-action-form onboarding-match-form" onSubmit={(event) => void findMatches(event)}>
-            <label>
-              <span>Find an available existing organization to link (optional)</span>
-              <input value={matchSearch} onChange={(event) => setMatchSearch(event.target.value)} maxLength={120} />
-            </label>
-            <button type="submit" className="button button--secondary" disabled={findingMatches || busy}>
-              <Search size={15} aria-hidden="true" /> {findingMatches ? "Searching…" : "Find organizations"}
-            </button>
+          <h3>Review ownership and internal notes</h3>
+          <div className="onboarding-review-assignment">
+            <label><span>Assign Super Admin reviewer</span><select value={selectedReviewer} onChange={(event) => setSelectedReviewer(event.target.value)}><option value="">Choose reviewer</option>{reviewers.map((reviewer) => <option key={reviewer.id} value={reviewer.id}>{reviewer.name} · {reviewer.email}</option>)}</select></label>
+            <button type="button" className="button button--secondary" disabled={busy || !selectedReviewer} onClick={() => void assignReviewer()}>Assign reviewer</button>
+          </div>
+          <form className="onboarding-action-form" onSubmit={(event) => void addInternalNote(event)}>
+            <label><span>Private administrative note</span><textarea value={internalNote} onChange={(event) => setInternalNote(event.target.value)} maxLength={4000} rows={3} /></label>
+            <button type="submit" className="button button--secondary" disabled={busy || !internalNote.trim()}>Add internal note</button>
           </form>
-          {matchError && <p className="inline-error" role="alert">{matchError}</p>}
-          {matches.length > 0 && (
-            <fieldset className="onboarding-match-list">
-              <legend>Matching draft organizations</legend>
-              <label className="onboarding-match-option">
-                <input
-                  type="radio"
-                  name={`organization-match-${item.id}`}
-                  checked={!selectedOrganization}
-                  onChange={() => setSelectedOrganization("")}
-                />
-                <span>Create a new organization</span>
+          <ul className="onboarding-request-timeline" aria-label="Request history">
+          {item.events.map((event) => <li key={event.id}><span className="onboarding-timeline-dot" aria-hidden="true" /><div><strong>{event.event_type === "internal_note_added" ? "Private note" : formatStatus(event.event_type)}</strong><time dateTime={event.created_at}>{formatTimestamp(event.created_at)}</time><small>Actor: {event.actor_name || event.actor_user_id || "System"}</small>{typeof event.details.note === "string" && <p>{event.details.note}</p>}{typeof event.details.reviewer_email === "string" && <p>Assigned reviewer: {event.details.reviewer_email}</p>}{event.from_status && event.to_status && event.from_status !== event.to_status && <p>{formatStatus(event.from_status)} → {formatStatus(event.to_status)}</p>}</div></li>)}
+          </ul>
+        </section>
+
+        {item.case && (
+          <section className="onboarding-subsection" aria-label="Assisted onboarding engagement">
+            <h3>Contact, follow-up and sessions</h3>
+            {engagementError && <p className="inline-error" role="alert">{engagementError}</p>}
+            {engagementLoading ? (
+              <p className="empty-inline">Loading engagement history…</p>
+            ) : (
+              <>
+                <form className="onboarding-action-form" onSubmit={(event) => void recordActivity(event)}>
+                  <label><span>Activity type</span>
+                    <select value={activityType} onChange={(event) => setActivityType(event.target.value)}>
+                      <option value="initial_contact">Initial contact</option>
+                      <option value="follow_up_call">Follow-up call</option>
+                      <option value="email">Email</option>
+                      <option value="meeting">Meeting</option>
+                      <option value="video_consultation">Video consultation</option>
+                      <option value="business_response">Business response</option>
+                      <option value="missed_contact">Missed contact</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label><span>Contact method</span>
+                    <select value={contactMethod} onChange={(event) => setContactMethod(event.target.value)}>
+                      <option value="email">Email</option>
+                      <option value="phone">Phone</option>
+                      <option value="meeting">Meeting</option>
+                      <option value="video">Video</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label><span>Outcome</span>
+                    <select value={activityOutcome} onChange={(event) => setActivityOutcome(event.target.value)}>
+                      <option value="contact_successful">Contact successful</option>
+                      <option value="no_response">No response</option>
+                      <option value="callback_requested">Callback requested</option>
+                      <option value="interested">Interested</option>
+                      <option value="not_interested">Not interested</option>
+                      <option value="needs_information">Needs information</option>
+                      <option value="postponed">Postponed</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label><span>Occurred at</span><input type="datetime-local" value={activityOccurredAt} onChange={(event) => setActivityOccurredAt(event.target.value)} /></label>
+                  <label><span>Follow-up due (optional)</span><input type="datetime-local" value={followUpAt} onChange={(event) => setFollowUpAt(event.target.value)} /></label>
+                  <label><span>Contact note</span><textarea value={activityMessage} onChange={(event) => setActivityMessage(event.target.value)} maxLength={4000} rows={3} /></label>
+                  <button type="submit" className="button button--secondary" disabled={busy || !activityMessage.trim()}><CheckCircle2 size={15} aria-hidden="true" /> Record contact</button>
+                </form>
+
+                {activities.length > 0 && (
+                  <ul className="onboarding-notifications" aria-label="Contact history">
+                    {activities.map((activity) => (
+                      <li key={activity.id}>
+                        <strong>{formatStatus(activity.activity_type)} · {formatStatus(activity.contact_method)}</strong>
+                        <StatusBadge value={activity.outcome} />
+                        <span>{formatTimestamp(activity.occurred_at)}</span>
+                        {typeof activity.summary === "string" && <p>{activity.summary}</p>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <form className="onboarding-action-form" onSubmit={(event) => void scheduleSession(event)}>
+                  <label><span>Session start</span><input type="datetime-local" value={sessionStartsAt} onChange={(event) => setSessionStartsAt(event.target.value)} /></label>
+                  <label><span>Session end</span><input type="datetime-local" value={sessionEndsAt} onChange={(event) => setSessionEndsAt(event.target.value)} /></label>
+                  <label><span>Session type</span>
+                    <select value={sessionType} onChange={(event) => setSessionType(event.target.value)}>
+                      <option value="video_meeting">Video meeting</option>
+                      <option value="in_person">In person</option>
+                      <option value="telephone">Telephone</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label><span>Verified meeting link (optional)</span><input type="url" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} maxLength={2048} /></label>
+                  <label><span>Preparation instructions</span><textarea value={sessionPreparation} onChange={(event) => setSessionPreparation(event.target.value)} maxLength={4000} rows={3} /></label>
+                  <button type="submit" className="button button--primary" disabled={busy || !sessionStartsAt || !sessionEndsAt}><FileCheck2 size={15} aria-hidden="true" /> Schedule session</button>
+                </form>
+
+                {sessions.length > 0 && (
+                  <ul className="onboarding-notifications" aria-label="Scheduled sessions">
+                    {sessions.map((session) => (
+                      <li key={session.id}>
+                        <strong>{formatStatus(session.session_type)}</strong>
+                        <StatusBadge value={session.status} />
+                        <span>{formatTimestamp(session.starts_at)}–{formatTimestamp(session.ends_at)} · {session.time_zone}</span>
+                        {typeof session.location_or_link === "string" && session.location_or_link && (
+                          <a href={session.location_or_link} target="_blank" rel="noreferrer">Open meeting link</a>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+      </div>
+      <div className="access-request-detail__tab-panel" hidden={activeTab !== "workspace"}>
+        <section className="onboarding-subsection">
+          <h3>Organization and account</h3>
+          {item.organization ? <>
+            <dl className="onboarding-information">
+              <div><dt>Organization identifier</dt><dd>{item.organization.id}</dd></div>
+              <div><dt>Organization status</dt><dd><StatusBadge value={item.organization.status} /></dd></div>
+              <div><dt>Workspace tenant</dt><dd>{item.organization.tenant_id}</dd></div>
+            </dl>
+            <h4>Existing organization administrators</h4>
+            {item.organization.administrators.length ? <ul className="onboarding-notifications">{item.organization.administrators.map((administrator) => <li key={administrator.user_id}><strong>{administrator.name}</strong><span>{administrator.email ?? "Email unavailable"}</span><StatusBadge value={administrator.role} /></li>)}</ul> : <p className="empty-inline">No active organization memberships are recorded yet.</p>}
+          </> : <p className="empty-inline">The organization workspace is created after approval and case conversion.</p>}
+        </section>
+
+        {item.status === "APPROVED" && !item.converted && (
+          <section className="onboarding-subsection">
+            <h3>Create the onboarding case</h3>
+            <form className="onboarding-action-form onboarding-match-form" onSubmit={(event) => void findMatches(event)}>
+              <label>
+                <span>Find an available existing organization to link (optional)</span>
+                <input value={matchSearch} onChange={(event) => setMatchSearch(event.target.value)} maxLength={120} />
               </label>
-              {matches.map((match) => (
-                <label className="onboarding-match-option" key={match.id}>
+              <button type="submit" className="button button--secondary" disabled={findingMatches || busy}>
+                <Search size={15} aria-hidden="true" /> {findingMatches ? "Searching…" : "Find organizations"}
+              </button>
+            </form>
+            {matchError && <p className="inline-error" role="alert">{matchError}</p>}
+            {matches.length > 0 && (
+              <fieldset className="onboarding-match-list">
+                <legend>Matching draft organizations</legend>
+                <label className="onboarding-match-option">
                   <input
                     type="radio"
                     name={`organization-match-${item.id}`}
-                    value={match.id}
-                    checked={selectedOrganization === match.id}
-                    onChange={() => setSelectedOrganization(match.id)}
+                    checked={!selectedOrganization}
+                    onChange={() => setSelectedOrganization("")}
                   />
-                  <span>{match.name} <small>{match.id} · {formatStatus(match.onboarding_method)}</small></span>
+                  <span>Create a new organization</span>
                 </label>
-              ))}
-            </fieldset>
-          )}
-          {item.possible_duplicate && (
-            <label className="onboarding-field">
-              <span>Duplicate review rationale (required)</span>
-              <textarea
-                value={duplicateReviewReason}
-                onChange={(event) => setDuplicateReviewReason(event.target.value)}
-                maxLength={1000}
-                rows={2}
-              />
-              <small>Recorded in the request audit history; this explanation is not sent to the applicant.</small>
-            </label>
-          )}
-          <button type="button" className="button button--primary" disabled={busy} onClick={() => void convertRequest()}>
-            <ArrowRight size={15} aria-hidden="true" /> Convert approved request
-          </button>
-        </section>
-      )}
-
-      {item.case && (
-        <section className="onboarding-case-card">
-          <div>
-            <p className="eyebrow">Onboarding case</p>
-            <strong>{item.case.id}</strong>
-            <p><StatusBadge value={item.case.status} /> {item.case.invitation_status && <StatusBadge value={item.case.invitation_status} />}</p>
-            {item.case.invitation_status === "pending" && (
-              <small>Invitation email accepted is not proof of final delivery.</small>
+                {matches.map((match) => (
+                  <label className="onboarding-match-option" key={match.id}>
+                    <input
+                      type="radio"
+                      name={`organization-match-${item.id}`}
+                      value={match.id}
+                      checked={selectedOrganization === match.id}
+                      onChange={() => setSelectedOrganization(match.id)}
+                    />
+                    <span>{match.name} <small>{match.id} · {formatStatus(match.onboarding_method)}</small></span>
+                  </label>
+                ))}
+              </fieldset>
             )}
-            {item.case.invitation && <dl className="onboarding-information">
+            {item.possible_duplicate && (
+              <label className="onboarding-field">
+                <span>Duplicate review rationale (required)</span>
+                <textarea
+                  value={duplicateReviewReason}
+                  onChange={(event) => setDuplicateReviewReason(event.target.value)}
+                  maxLength={1000}
+                  rows={2}
+                />
+                <small>Recorded in the request audit history; this explanation is not sent to the applicant.</small>
+              </label>
+            )}
+            <button type="button" className="button button--primary" disabled={busy} onClick={() => void convertRequest()}>
+              <ArrowRight size={15} aria-hidden="true" /> Convert approved request
+            </button>
+          </section>
+        )}
+
+        {item.case && (
+          <section className="onboarding-case-card">
+            <div>
+              <p className="eyebrow">Onboarding case</p>
+              <strong>{item.case.id}</strong>
+              <p><StatusBadge value={item.case.status} /> {item.case.invitation_status && <StatusBadge value={item.case.invitation_status} />}</p>
+              {item.case.invitation_status === "pending" && (
+                <small>Invitation email accepted is not proof of final delivery.</small>
+              )}
+
+            </div>
+            {item.case.invitation_status !== "pending" && item.case.invitation_status !== "accepted" && (
+              <button type="button" className="button button--secondary" disabled={busy} onClick={() => void inviteAdministrator()}>
+                <UserPlus size={15} aria-hidden="true" /> Invite administrator
+              </button>
+            )}
+            {item.case.invitation_status === "accepted" && (
+            <span className="onboarding-invitation-accepted">Invitation accepted; membership activation was recorded.</span>
+            )}
+            {item.case.invitation && (
+            <dl className="onboarding-information">
               <div><dt>Invitation reference</dt><dd>{item.case.invitation.id}</dd></div>
-              <div><dt>Invited email and role</dt><dd>{item.case.invitation.email} · {formatStatus(item.case.invitation.role)}</dd></div>
+              <div><dt>Invited email</dt><dd>{item.case.invitation.email}</dd></div>
+              <div><dt>Approved role</dt><dd>{formatStatus(item.case.invitation.role)}</dd></div>
+              <div><dt>Invitation status</dt><dd><StatusBadge value={item.case.invitation.status} /></dd></div>
+              <div><dt>Delivery status</dt><dd>{formatStatus(item.case.invitation.provider_status ?? "not reported")}</dd></div>
               <div><dt>Created</dt><dd>{formatTimestamp(item.case.invitation.created_at)}</dd></div>
               <div><dt>Expires</dt><dd>{formatTimestamp(item.case.invitation.expires_at)}</dd></div>
-              <div><dt>Email provider status</dt><dd>{formatStatus(item.case.invitation.provider_status ?? "unknown")}</dd></div>
-              {item.case.invitation.accepted_at && <div><dt>Accepted</dt><dd>{formatTimestamp(item.case.invitation.accepted_at)}</dd></div>}
-              {item.case.invitation.revoked_at && <div><dt>Revoked</dt><dd>{formatTimestamp(item.case.invitation.revoked_at)}</dd></div>}
-            </dl>}
-          </div>
-          {item.case.invitation_status !== "pending" && item.case.invitation_status !== "accepted" && (
-            <button type="button" className="button button--secondary" disabled={busy} onClick={() => void inviteAdministrator()}>
-              <UserPlus size={15} aria-hidden="true" /> Invite administrator
+              <div><dt>Accepted</dt><dd>{item.case.invitation.accepted_at ? formatTimestamp(item.case.invitation.accepted_at) : "—"}</dd></div>
+              <div><dt>Revoked</dt><dd>{item.case.invitation.revoked_at ? formatTimestamp(item.case.invitation.revoked_at) : "—"}</dd></div>
+            </dl>
+            )}
+            <button type="button" className="button button--text" onClick={() => onNavigate("onboarding")}>
+              View applications <ChevronRight size={15} aria-hidden="true" />
             </button>
-          )}
-          {item.case.invitation_status === "accepted" && (
-          <span className="onboarding-invitation-accepted">Invitation accepted; membership activation was recorded.</span>
-          )}
-          {item.case.invitation && (
-          <dl className="onboarding-information">
-            <div><dt>Invitation reference</dt><dd>{item.case.invitation.id}</dd></div>
-            <div><dt>Invited email</dt><dd>{item.case.invitation.email}</dd></div>
-            <div><dt>Approved role</dt><dd>{formatStatus(item.case.invitation.role)}</dd></div>
-            <div><dt>Delivery status</dt><dd>{formatStatus(item.case.invitation.provider_status ?? "not reported")}</dd></div>
-            <div><dt>Created</dt><dd>{formatTimestamp(item.case.invitation.created_at)}</dd></div>
-            <div><dt>Expires</dt><dd>{formatTimestamp(item.case.invitation.expires_at)}</dd></div>
-            <div><dt>Accepted</dt><dd>{item.case.invitation.accepted_at ? formatTimestamp(item.case.invitation.accepted_at) : "—"}</dd></div>
-            <div><dt>Revoked</dt><dd>{item.case.invitation.revoked_at ? formatTimestamp(item.case.invitation.revoked_at) : "—"}</dd></div>
-          </dl>
-          )}
-          <button type="button" className="button button--text" onClick={() => onNavigate("onboarding")}>
-            View applications <ChevronRight size={15} aria-hidden="true" />
-          </button>
-        </section>
-      )}
+          </section>
+        )}
 
+      </div>
       {error && <p className="inline-error onboarding-feedback" role="alert">{error}</p>}
     </section>
   );
@@ -1570,7 +1588,11 @@ export function AssistedRequestsPage({
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<AsyncState<AssistedRequestList>>({ kind: "loading" });
-  const [selectedId, setSelectedId] = useState("");
+  const [selection, setSelection] = useState<AssistedRequest | null>(null);
+  const [detailTab, setDetailTab] = useState<AccessRequestDetailTab>("submission");
+  const initialLinkedReference = useRef(filters.reference.trim().toUpperCase());
+  const viewTrigger = useRef<HTMLButtonElement | null>(null);
+  const queueHeading = useRef<HTMLHeadingElement>(null);
   const [detailRetry, setDetailRetry] = useState(0);
   const [detail, setDetail] = useState<AsyncState<AssistedRequestDetail> | null>(null);
   const pageSize = 25;
@@ -1602,14 +1624,15 @@ export function AssistedRequestsPage({
         if (controller.signal.aborted) return;
         const reference = filters.reference.trim().toUpperCase();
         if (reference && data.items.some((item) => item.reference !== reference)) {
-          setSelectedId("");
+          setSelection(null);
           setResult({ kind: "error", message: "The API did not return the requested reference. No other request was opened." });
           return;
         }
         setResult({ kind: "ready", data });
-        setSelectedId((current) => (
-          data.items.some((item) => item.id === current) ? current : data.items[0]?.id || ""
-        ));
+        if (initialLinkedReference.current && reference === initialLinkedReference.current) {
+          initialLinkedReference.current = "";
+          if (data.items.length === 1) setSelection(data.items[0]);
+        }
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setResult({ kind: "error", message: readFailure(failure) });
@@ -1617,6 +1640,8 @@ export function AssistedRequestsPage({
     return () => controller.abort();
   }, [filters.reference, query, refreshKey, retry, token]);
 
+  const selectedId = selection?.id;
+  const selectedReference = selection?.reference;
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
@@ -1629,152 +1654,215 @@ export function AssistedRequestsPage({
       token,
       controller.signal,
     ).then(parseAssistedRequestDetail)
-      .then((data) => setDetail({ kind: "ready", data }))
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data.id !== selectedId || data.reference !== selectedReference) {
+          setDetail({ kind: "error", message: "The API returned a different request. No details or actions were opened." });
+          return;
+        }
+        setDetail({ kind: "ready", data });
+      })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setDetail({ kind: "error", message: readFailure(failure) });
       });
     return () => controller.abort();
-  }, [detailRetry, selectedId, token]);
+  }, [detailRetry, selectedId, selectedReference, token]);
 
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    initialLinkedReference.current = "";
     setFilters(formFilters);
     setOffset(0);
   };
 
+  const resetFilters = () => {
+    const reset = { status: "", requestType: initialRequestType, duplicate: "", search: "", organization: "", role: "", submittedAfter: "", submittedBefore: "", sort: "newest", reference: "" };
+    initialLinkedReference.current = "";
+    setFilters(reset);
+    setFormFilters(reset);
+    setOffset(0);
+  };
+  const viewRequest = (item: AssistedRequest, trigger: HTMLButtonElement) => {
+    viewTrigger.current = trigger;
+    setDetail(null);
+    setDetailTab("submission");
+    setSelection(item);
+  };
+  const closeRequest = () => {
+    setSelection(null);
+    setDetail(null);
+    const trigger = viewTrigger.current;
+    viewTrigger.current = null;
+    const id = selection?.id;
+    window.requestAnimationFrame(() => {
+      const rowButton = id ? document.getElementById(`access-queue-view-${id}`) : null;
+      (trigger?.isConnected ? trigger : rowButton ?? queueHeading.current)?.focus({ preventScroll: true });
+    });
+  };
+
   const items = result.kind === "ready" ? result.data.items : [];
   const total = result.kind === "ready" ? result.data.total : 0;
-  const detailItem = detail?.kind === "ready" ? detail.data : null;
+  const detailItem = detail?.kind === "ready" && detail.data.id === selectedId && detail.data.reference === selectedReference ? detail.data : null;
+  const advancedCount = [
+    filters.organization, filters.requestType !== initialRequestType && filters.requestType,
+    filters.role, filters.duplicate, filters.submittedAfter, filters.submittedBefore, filters.reference,
+  ].filter(Boolean).length;
+  const hasFilters = advancedCount > 0 || !!filters.status || !!filters.search || filters.sort !== "newest";
 
   return (
-    <>
-      <section className="page-intro">
+    <div className="access-request-queue">
+      <header className="access-request-queue__header">
         <div>
-          <p className="eyebrow">Tenant management / onboarding</p>
-          <h1>{initialRequestType ? "Assisted onboarding requests" : "Access Requests"}</h1>
-          <p>Review public requests, share customer-visible decisions, create approved cases, and invite the organization administrator.</p>
+          <p className="eyebrow">Onboarding management</p>
+          <h1>{initialRequestType ? "Assisted onboarding requests" : "Access requests"}</h1>
+          <p>Find a submission and open its review, activity, and workspace details.</p>
         </div>
-      </section>
+        <button type="button" className="button button--secondary" disabled={result.kind === "loading"} onClick={() => setRetry((value) => value + 1)}>
+          <RefreshCw size={16} aria-hidden="true" /> Refresh
+        </button>
+      </header>
       <WorkspaceTabs current={initialRequestType ? "assisted" : "requests"} onNavigate={onNavigate} />
-      <section className="panel onboarding-panel">
-        <form className="filter-bar" onSubmit={applyFilters}>
-          <label className="filter-field filter-field--search">
-            <span>Search applicant, email, organization or reference</span>
-            <input value={formFilters.search} onChange={(event) => setFormFilters((value) => ({ ...value, search: event.target.value }))} maxLength={120} autoComplete="off" />
-          </label>
-          <label className="filter-field">
-            <span>Organization</span>
-            <input value={formFilters.organization} onChange={(event) => setFormFilters((value) => ({ ...value, organization: event.target.value }))} maxLength={200} autoComplete="organization" />
-          </label>
-          <label className="filter-field">
-            <span>Request status</span>
-            <select value={formFilters.status} onChange={(event) => setFormFilters((value) => ({ ...value, status: event.target.value }))}>
-              <option value="">All statuses</option>
-              {accessRequestStatuses.map((status) => <option key={status} value={status}>{formatStatus(status)}</option>)}
-            </select>
-          </label>
-          <label className="filter-field">
-            <span>Request type</span>
-            <select value={formFilters.requestType} onChange={(event) => setFormFilters((value) => ({ ...value, requestType: event.target.value }))}>
-              <option value="">All types</option>
-              <option value="access_application">Access application</option>
-              <option value="assisted_onboarding">Assisted onboarding</option>
-              <option value="legacy">Legacy</option>
-            </select>
-          </label>
-          <label className="filter-field">
-            <span>Requested role</span>
-            <select value={formFilters.role} onChange={(event) => setFormFilters((value) => ({ ...value, role: event.target.value }))}>
-              <option value="">All roles</option><option value="owner">Owner</option><option value="analyst">Analyst</option><option value="auditor">Auditor</option>
-            </select>
-          </label>
-          <label className="filter-field">
-            <span>Duplicate review</span>
-            <select value={formFilters.duplicate} onChange={(event) => setFormFilters((value) => ({ ...value, duplicate: event.target.value }))}>
-              <option value="">All requests</option><option value="true">Possible duplicates</option><option value="false">No duplicate flag</option>
-            </select>
-          </label>
-          <label className="filter-field filter-field--search">
-            <span>Submission date from</span>
-            <input
-              type="date" value={formFilters.submittedAfter}
-              onChange={(event) => setFormFilters((value) => ({ ...value, submittedAfter: event.target.value }))}
-            />
-          </label>
-          <label className="filter-field"><span>Submission date to</span><input type="date" value={formFilters.submittedBefore} onChange={(event) => setFormFilters((value) => ({ ...value, submittedBefore: event.target.value }))} /></label>
-          <label className="filter-field"><span>Sort by</span><select value={formFilters.sort} onChange={(event) => setFormFilters((value) => ({ ...value, sort: event.target.value }))}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="organization">Organization</option></select></label>
-          <label className="filter-field filter-field--search"><span>Request reference</span><input value={formFilters.reference} onChange={(event) => setFormFilters((value) => ({ ...value, reference: event.target.value }))} maxLength={64} autoComplete="off" /></label>
-          <button type="submit" className="button button--primary filter-submit"><Search size={15} aria-hidden="true" /> Apply filters</button>
-          <button type="button" className="button button--secondary filter-submit" onClick={() => setRetry((value) => value + 1)}>
-            <RefreshCw size={15} aria-hidden="true" /> Refresh
-          </button>
+      <section className="access-request-queue__card" aria-labelledby="access-request-queue-title">
+        <div className="access-request-queue__card-heading">
+          <div><h2 id="access-request-queue-title" tabIndex={-1} ref={queueHeading}>Request queue</h2><p>Open a request to review its submission and manage next steps.</p></div>
+          {result.kind === "ready" && <span className="access-request-queue__count" role="status">{total.toLocaleString("en-KE")} {total === 1 ? "request" : "requests"}</span>}
+        </div>
+        <form className="access-request-queue__filters" onSubmit={applyFilters}>
+          <div className="access-request-queue__quick-filters">
+            <label className="filter-field filter-field--search">
+              <span>Search requests</span>
+              <input value={formFilters.search} onChange={(event) => setFormFilters((value) => ({ ...value, search: event.target.value }))} maxLength={120} autoComplete="off" placeholder="Applicant, email, organization or reference" />
+            </label>
+            <label className="filter-field">
+              <span>Request status</span>
+              <select value={formFilters.status} onChange={(event) => setFormFilters((value) => ({ ...value, status: event.target.value }))}>
+                <option value="">All statuses</option>
+                {accessRequestStatuses.map((status) => <option key={status} value={status}>{formatStatus(status)}</option>)}
+              </select>
+            </label>
+            <label className="filter-field"><span>Sort by</span><select value={formFilters.sort} onChange={(event) => setFormFilters((value) => ({ ...value, sort: event.target.value }))}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="organization">Organization</option></select></label>
+            <button type="submit" className="button button--primary"><Search size={15} aria-hidden="true" /> Apply filters</button>
+          </div>
+          <div className="access-request-queue__filter-tools">
+            <details className="access-request-queue__advanced">
+              <summary>More filters{advancedCount > 0 ? ` (${advancedCount} active)` : ""}<ChevronDown size={16} aria-hidden="true" /></summary>
+              <div className="access-request-queue__advanced-grid">
+                <label className="filter-field">
+                  <span>Organization</span>
+                  <input value={formFilters.organization} onChange={(event) => setFormFilters((value) => ({ ...value, organization: event.target.value }))} maxLength={200} autoComplete="organization" />
+                </label>
+                <label className="filter-field">
+                  <span>Request type</span>
+                  <select value={formFilters.requestType} onChange={(event) => setFormFilters((value) => ({ ...value, requestType: event.target.value }))}>
+                    <option value="">All types</option>
+                    <option value="access_application">Access application</option>
+                    <option value="assisted_onboarding">Assisted onboarding</option>
+                    <option value="legacy">Legacy</option>
+                  </select>
+                </label>
+                <label className="filter-field">
+                  <span>Requested role</span>
+                  <select value={formFilters.role} onChange={(event) => setFormFilters((value) => ({ ...value, role: event.target.value }))}>
+                    <option value="">All roles</option><option value="owner">Owner</option><option value="analyst">Analyst</option><option value="auditor">Auditor</option>
+                  </select>
+                </label>
+                <label className="filter-field">
+                  <span>Duplicate review</span>
+                  <select value={formFilters.duplicate} onChange={(event) => setFormFilters((value) => ({ ...value, duplicate: event.target.value }))}>
+                    <option value="">All requests</option><option value="true">Possible duplicates</option><option value="false">No duplicate flag</option>
+                  </select>
+                </label>
+                <label className="filter-field filter-field--search">
+                  <span>Submission date from</span>
+                  <input
+                    type="date" value={formFilters.submittedAfter}
+                    onChange={(event) => setFormFilters((value) => ({ ...value, submittedAfter: event.target.value }))}
+                  />
+                </label>
+                <label className="filter-field"><span>Submission date to</span><input type="date" value={formFilters.submittedBefore} onChange={(event) => setFormFilters((value) => ({ ...value, submittedBefore: event.target.value }))} /></label>
+                <label className="filter-field filter-field--search"><span>Request reference</span><input value={formFilters.reference} onChange={(event) => setFormFilters((value) => ({ ...value, reference: event.target.value }))} maxLength={64} autoComplete="off" /></label>
+              </div>
+              <button type="submit" className="button button--secondary"><Search size={15} aria-hidden="true" /> Apply advanced filters</button>
+            </details>
+            {hasFilters && <button type="button" className="button button--text" onClick={resetFilters}>Clear filters</button>}
+          </div>
         </form>
-        {result.kind === "error" ? (
-          <div className="onboarding-list-error">
+        {result.kind === "error" && (
+          <div className="access-request-queue__state">
             <p className="inline-error" role="alert">{result.message}</p>
             <button type="button" className="button button--secondary" onClick={() => setRetry((value) => value + 1)}>Try again</button>
           </div>
-        ) : (
-          <div className="onboarding-workspace">
-            <section className="onboarding-queue" aria-label="Public access request queue">
-              <div className="onboarding-queue__heading">
-                <h2>Request queue</h2>
-                <span>{result.kind === "ready" ? `${total.toLocaleString("en-KE")} total` : "Loading…"}</span>
-              </div>
-              <div className="onboarding-request-list" aria-busy={result.kind === "loading"}>
-                {result.kind === "loading" && <p className="empty-inline">Loading access requests…</p>}
-                {result.kind === "ready" && items.length === 0 && <p className="empty-inline">No public requests match these filters.</p>}
-                {items.map((item) => (
-                  <button
-                    type="button"
-                    className={`onboarding-request-row${selectedId === item.id ? " onboarding-request-row--selected" : ""}`}
-                    key={item.id}
-                    onClick={() => setSelectedId(item.id)}
-                    aria-current={selectedId === item.id ? "true" : undefined}
-                  >
-                    <span className="onboarding-request-row__top"><strong>{item.organization_name}</strong><StatusBadge value={item.status} /></span>
-                    <span>{item.reference} · {item.full_name}</span>
-                    <span>{item.email} · {item.phone ?? "Phone not provided"}</span>
-                    <span>{formatStatus(item.request_type)} · {formatStatus(item.requested_role ?? "owner")}{item.possible_duplicate ? " · Possible duplicate" : ""}</span>
-                    <span>{item.assigned_reviewer ? `Reviewer: ${item.assigned_reviewer}` : "Unassigned"}</span>
-                    <time dateTime={item.created_at}>{formatTimestamp(item.created_at)}</time>
+        )}
+        {result.kind === "loading" && <p className="access-request-queue__state" role="status">Loading requests…</p>}
+        {result.kind === "ready" && items.length === 0 && <p className="access-request-queue__state">No requests match these filters.</p>}
+        {items.length > 0 && (
+          <div className="access-request-queue__records">
+            <div className="access-request-queue__columns" aria-hidden="true">
+              <span>Organization</span><span>Applicant</span><span>Status</span><span>Submitted</span><span>Action</span>
+            </div>
+            <ul className="access-request-queue__list" aria-label="Access requests">
+              {items.map((item) => (
+                <li className="access-request-queue__row" key={item.id}>
+                  <div className="access-request-queue__organization">
+                    <strong>{item.organization_name}</strong><span>{item.reference}</span>
+                    <small>{formatStatus(item.request_type)} · {formatStatus(item.requested_role ?? "owner")}</small>
+                  </div>
+                  <div className="access-request-queue__person">
+                    <strong>{item.full_name}</strong><span>{item.email}</span>
+                  </div>
+                  <div className="access-request-queue__status">
+                    <StatusBadge value={item.status} />
+                    <small>{item.assigned_reviewer ? `Reviewer: ${item.assigned_reviewer}` : "Unassigned"}</small>
+                    {item.possible_duplicate && <span className="access-request-queue__duplicate">Possible duplicate</span>}
+                  </div>
+                  <time dateTime={item.created_at}>{formatTimestamp(item.created_at)}</time>
+                  <button type="button" id={`access-queue-view-${item.id}`} className="button button--secondary access-request-queue__view"
+                    aria-haspopup="dialog" aria-label={`View ${item.organization_name}, request ${item.reference}`}
+                    onClick={(event) => viewRequest(item, event.currentTarget)}>
+                    <Eye size={16} aria-hidden="true" /> View
                   </button>
-                ))}
-              </div>
-              <div className="table-footer">
-                <span>{total ? `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}` : "0 requests"}</span>
-                <div className="pagination">
-                  <button type="button" aria-label="Previous request page" disabled={offset <= 0 || result.kind === "loading"} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
-                  <button type="button" aria-label="Next request page" disabled={offset + pageSize >= total || result.kind === "loading"} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
-                </div>
-              </div>
-            </section>
-            <div className="onboarding-detail-column">
-              {detail?.kind === "loading" && <p className="empty-inline" role="status">Loading request details…</p>}
-              {detail?.kind === "error" && (
-                <div className="onboarding-list-error">
-                  <p className="inline-error" role="alert">{detail.message}</p>
-                  <button type="button" className="button button--secondary" onClick={() => setDetailRetry((value) => value + 1)}>Reload details</button>
-                </div>
-              )}
-              {detailItem && (
-                <RequestDetailPanel
-                  key={detailItem.id}
-                  item={detailItem}
-                  token={token}
-                  reviewers={result.kind === "ready" ? result.data.reviewers : []}
-                  onNavigate={onNavigate}
-                  onChanged={() => {
-                    setDetailRetry((value) => value + 1);
-                    setRetry((value) => value + 1);
-                  }}
-                />
-              )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {result.kind === "ready" && total > 0 && (
+          <div className="access-request-queue__pagination table-footer">
+            <span>{items.length ? `${offset + 1}–${offset + items.length} of ${total}` : `0 shown of ${total}`}</span>
+            <div className="pagination">
+              <button type="button" aria-label="Previous request page" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}><ChevronLeft size={17} aria-hidden="true" /></button>
+              <button type="button" aria-label="Next request page" disabled={offset + pageSize >= total} onClick={() => setOffset(offset + pageSize)}><ChevronRight size={17} aria-hidden="true" /></button>
             </div>
           </div>
         )}
       </section>
-    </>
+      {selection && (
+        <AccessRequestDialog key={selection.id} request={selection} onClose={closeRequest}>
+          {(!detail || detail.kind === "loading") && <p className="access-request-dialog__state" role="status">Loading request details…</p>}
+          {detail?.kind === "error" && (
+            <div className="access-request-dialog__state">
+              <p className="inline-error" role="alert">{detail.message}</p>
+              <button type="button" className="button button--secondary" onClick={() => setDetailRetry((value) => value + 1)}>Reload details</button>
+            </div>
+          )}
+          {detailItem && (
+            <RequestDetailPanel
+              key={detailItem.id}
+              item={detailItem}
+              token={token}
+              reviewers={result.kind === "ready" ? result.data.reviewers : []}
+              onNavigate={onNavigate}
+              activeTab={detailTab}
+              onTabChange={setDetailTab}
+              onChanged={() => {
+                setDetailRetry((value) => value + 1);
+                setRetry((value) => value + 1);
+              }}
+            />
+          )}
+        </AccessRequestDialog>
+      )}
+    </div>
   );
 }
 
